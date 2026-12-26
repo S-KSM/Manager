@@ -44,8 +44,9 @@ enum LaunchdInstaller {
     }
 
     /// Idempotent. Safe to call on every launch — only writes the plist +
-    /// re-bootstraps when the on-disk plist's `ProgramArguments` no longer
-    /// matches the bundle's daemon path (e.g. user moved the .app).
+    /// re-bootstraps when the on-disk plist differs: the user moved the .app,
+    /// or installed another version over it. Without the second case the old
+    /// daemon process, and its flaws, would keep running until logout.
     static func ensureInstalled() async {
         if runningFromTransientMount {
             logger.notice("LaunchdInstaller: bundle is on /Volumes/* — skipping install (drag to /Applications first).")
@@ -93,7 +94,13 @@ enum LaunchdInstaller {
         // returns non-zero when no agent is loaded — ignored.
         let domain = "gui/\(getuid())"
         _ = await runLaunchctl(["bootout", "\(domain)/\(Self.label)"])
-        let started = await runLaunchctl(["bootstrap", domain, plistURL.path])
+        // `bootout` returns before launchd has finished removing the job, and
+        // `bootstrap` fails with an I/O error until it has.
+        var started = await runLaunchctl(["bootstrap", domain, plistURL.path])
+        for _ in 0..<20 where !started {
+            try? await Task.sleep(for: .milliseconds(250))
+            started = await runLaunchctl(["bootstrap", domain, plistURL.path])
+        }
         if started {
             logger.info("LaunchdInstaller: bootstrapped \(Self.label).")
         } else {
@@ -139,6 +146,10 @@ enum LaunchdInstaller {
     private static func renderPlist(daemonPath: String) -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let logsDir = "\(home)/Library/Logs"
+        let info = Bundle.main.infoDictionary
+        let appVersion = [info?["CFBundleShortVersionString"], info?["CFBundleVersion"]]
+            .compactMap { $0 as? String }
+            .joined(separator: " ")
         let programArgs: String
         if let node = bundledNodeURL?.path {
             programArgs = """
@@ -169,6 +180,8 @@ enum LaunchdInstaller {
         \(programArgs)
           <key>EnvironmentVariables</key>
           <dict>
+            <key>DISPATCH_APP_VERSION</key>
+            <string>\(appVersion)</string>
             <key>PATH</key>
             <string>/usr/bin:/bin</string>
             <key>HOME</key>

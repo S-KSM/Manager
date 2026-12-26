@@ -79,7 +79,7 @@ failure exactly as before.
 
 The app picks at startup:
 
-1. If the daemon at `http://localhost:9876/health` answers with 2xx → use the
+1. If the daemon at `http://127.0.0.1:9876/health` answers with 2xx → use the
    live `LiveDaemonClient`.
 2. Otherwise → fall back to `MockDaemonClient` so the UI is always populated.
 
@@ -94,8 +94,9 @@ Two ways to override:
   daemon is running.
 - **Menu** — `Dispatch → Toggle Mock / Live Daemon` (`⌘⇧M`) flips at runtime.
 
-The base URL `http://localhost:9876` is the default; change it in
-`LiveDaemonClient.defaultBaseURL` if the daemon binds elsewhere.
+The base URL `http://127.0.0.1:9876` is the default; change it in
+`LiveDaemonClient.defaultBaseURL` if the daemon uses another port. Every call
+except `/health` sends the token from `~/.claude/dispatch/token`.
 
 ## What's where
 

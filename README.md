@@ -20,9 +20,8 @@ git clone git@github.com:S-KSM/Manager.git ~/Code/Manager
 bash ~/Code/Manager/bin/package.sh
 open ~/Code/Manager/dist/Dispatch-*-arm64.dmg
 
-# 2. Drag Dispatch.app → Applications. First launch will prompt:
-#    right-click Dispatch.app → Open → Open (ad-hoc signed, no notarization).
-#    The app self-installs its launchd agent on first launch — no install.sh.
+# 2. Drag Dispatch.app → Applications. The app is ad-hoc signed, not notarized.
+#    It self-installs its launchd agent on first launch — no install.sh.
 
 # 3. (Optional) wire Claude Code lifecycle hooks + MCP server so the daemon
 #    sees agent activity. The hooks bit still lives in install.sh:
@@ -163,7 +162,9 @@ Everything local-only, under `~/.claude/dispatch/` (legacy `~/.claude/manager/` 
 └── scheduler.json      # weekly / monthly report cron config
 ```
 
-Daemon binds to `localhost:9876` only. No auth, no remote access in v1. Both arrive in v1.5 with the iOS client.
+The daemon listens on `127.0.0.1:9876` only, so other machines cannot reach it. It also refuses requests whose `Host` or `Origin` header is not local, and every route except `GET /health` needs the token in `~/.claude/dispatch/token`. The daemon creates that file, readable only by you, and the app, hooks and MCP server read it. Any program running as you can read it too. Remote access arrives in v1.5 with the iOS client.
+
+**Upgrading from 1.4.20 or earlier:** those versions listened on every network interface with no sign-in. After installing 1.4.21, open the app once so it restarts the background service. If you use the hooks or MCP server from a source checkout, update it and run `npm run build` in `daemon/`, or the daemon refuses them.
 
 ## Where to look next
 

@@ -84,7 +84,7 @@ tail -n 50 ~/Library/Logs/dispatch.daemon.out.log | grep -i 'local\|llm'
 Or hit the daemon directly:
 
 ```sh
-curl -s http://localhost:9876/reports | jq '.reports[0] | {provider, model, generated_at}'
+curl -s -H "Authorization: Bearer $(cat ~/.claude/dispatch/token)" http://127.0.0.1:9876/reports | jq '.reports[0] | {provider, model, generated_at}'
 ```
 
 You should see something like:

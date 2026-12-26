@@ -379,18 +379,23 @@ private struct DaemonErrorBody: Decodable {
 ///   POST   /skills/proposed/{id}/dismiss    (v1)
 ///   GET    /health                          (200 OK)
 ///   WS     /workstreams/{id}/events/stream
+///
+/// Everything but `/health` carries the daemon's token.
 final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
-    static let defaultBaseURL = URL(string: "http://localhost:9876")!
+    static let defaultBaseURL = URL(string: "http://127.0.0.1:9876")!
 
     private let baseURL: URL
     private let session: URLSession
+    private let tokenURL: URL
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
 
     init(baseURL: URL = LiveDaemonClient.defaultBaseURL,
-                session: URLSession = .shared) {
+                session: URLSession = .shared,
+                tokenURL: URL = DaemonToken.fileURL()) {
         self.baseURL = baseURL
         self.session = session
+        self.tokenURL = tokenURL
         let d = JSONDecoder()
         d.dateDecodingStrategy = .iso8601WithFractionalSeconds
         self.decoder = d
@@ -422,7 +427,7 @@ final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
 
     func getMemory(workstreamID: String) async throws -> String {
         let url = baseURL.appendingPathComponent("workstreams/\(workstreamID)/memory")
-        let (data, response) = try await session.data(from: url)
+        let (data, response) = try await session.data(for: authorized(url))
         try Self.assertOK(response)
         return String(data: data, encoding: .utf8) ?? ""
     }
@@ -441,7 +446,7 @@ final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
                           message: String,
                           rollbackToDecisionID: String?) async throws -> Intervention {
         let url = baseURL.appendingPathComponent("interventions")
-        var req = URLRequest(url: url)
+        var req = authorized(url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -537,7 +542,7 @@ final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
         }
         guard let url = components.url else { throw DaemonError.badURL }
         do {
-            let (data, response) = try await session.data(from: url)
+            let (data, response) = try await session.data(for: authorized(url))
             try Self.assertOK(response)
             do {
                 return try decoder.decode(Digest.self, from: data)
@@ -556,7 +561,7 @@ final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
     func getHandbook() async throws -> String {
         let url = baseURL.appendingPathComponent("handbook")
         do {
-            let (data, response) = try await session.data(from: url)
+            let (data, response) = try await session.data(for: authorized(url))
             try Self.assertOK(response)
             return String(data: data, encoding: .utf8) ?? ""
         } catch let e as DaemonError {
@@ -627,7 +632,7 @@ final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
         }
         guard let url = components.url else { throw DaemonError.badURL }
         do {
-            let (data, response) = try await session.data(from: url)
+            let (data, response) = try await session.data(for: authorized(url))
             try Self.assertOK(response)
             do {
                 return try decoder.decode([Report].self, from: data)
@@ -651,7 +656,7 @@ final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
 
     func deleteReport(id: String) async throws -> Report {
         let url = baseURL.appendingPathComponent("reports/\(id)")
-        var req = URLRequest(url: url)
+        var req = authorized(url)
         req.httpMethod = "DELETE"
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         do {
@@ -711,7 +716,7 @@ final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
     func getWorkstreamLink(workstreamID: String) async throws -> WorkstreamLink? {
         let url = baseURL.appendingPathComponent("workstreams/\(workstreamID)/link")
         do {
-            let (data, response) = try await session.data(from: url)
+            let (data, response) = try await session.data(for: authorized(url))
             try Self.assertOK(response)
             // Empty body or `null` → no link.
             if data.isEmpty {
@@ -747,7 +752,7 @@ final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
 
     func unlinkWorkstream(workstreamID: String) async throws {
         let url = baseURL.appendingPathComponent("workstreams/\(workstreamID)/link")
-        var req = URLRequest(url: url)
+        var req = authorized(url)
         req.httpMethod = "DELETE"
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         do {
@@ -793,7 +798,7 @@ final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
             return AsyncStream { $0.finish() }
         }
 
-        let task = session.webSocketTask(with: wsURL)
+        let task = session.webSocketTask(with: authorized(wsURL))
         let decoder = self.decoder
 
         return AsyncStream { continuation in
@@ -830,10 +835,20 @@ final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
 
     // MARK: - private
 
+    /// Every call but `/health` starts here. The token is read each time
+    /// because a first-launch daemon writes it after the app is already up.
+    private func authorized(_ url: URL) -> URLRequest {
+        var req = URLRequest(url: url)
+        if let token = DaemonToken.read(from: tokenURL) {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        return req
+    }
+
     private func getJSON<T: Decodable>(path: String) async throws -> T {
         let url = baseURL.appendingPathComponent(path)
         do {
-            let (data, response) = try await session.data(from: url)
+            let (data, response) = try await session.data(for: authorized(url))
             try Self.assertOK(response)
             do {
                 return try decoder.decode(T.self, from: data)
@@ -855,7 +870,7 @@ final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
         body: Body
     ) async throws -> T {
         let url = baseURL.appendingPathComponent(path)
-        var req = URLRequest(url: url)
+        var req = authorized(url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -901,6 +916,24 @@ final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
             return nil
         }
         return message
+    }
+}
+
+/// The secret the daemon writes into its state folder on first start.
+enum DaemonToken {
+    static func fileURL(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        let home = environment["DISPATCH_HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".claude/dispatch", isDirectory: true)
+        return home.appendingPathComponent("token")
+    }
+
+    static func read(from url: URL) -> String? {
+        guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return token.isEmpty ? nil : token
     }
 }
 

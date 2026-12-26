@@ -10,7 +10,7 @@
 # arm64-only on purpose; package.sh refuses to build on Intel.
 set -eu
 
-NODE_VERSION="22.11.0"   # LTS as of build
+NODE_VERSION="22.24.0"
 ARCH="arm64"
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"

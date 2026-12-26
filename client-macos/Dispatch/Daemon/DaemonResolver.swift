@@ -61,7 +61,7 @@ final class DaemonResolver: ObservableObject {
     private let healthProbeBackoff: Duration = .milliseconds(750)
 
     /// - Parameters:
-    ///   - liveBaseURL: where the daemon lives. Defaults to `http://localhost:9876`.
+    ///   - liveBaseURL: where the daemon lives. Defaults to `http://127.0.0.1:9876`.
     ///   - forcedMode: when set, skips probing and locks in this mode (used by
     ///     SwiftUI previews that want deterministic mock data).
     init(liveBaseURL: URL = LiveDaemonClient.defaultBaseURL,

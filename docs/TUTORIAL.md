@@ -19,10 +19,10 @@ The installer wires Claude Code lifecycle hooks into `~/.claude/settings.json`, 
 
 ## 1. Verify the daemon is up
 
-The daemon binds to `localhost:9876`. From any terminal:
+The daemon listens on `127.0.0.1:9876`. From any terminal (the health check is the one route that needs no token):
 
 ```sh
-curl -s http://localhost:9876/health
+curl -s http://127.0.0.1:9876/health
 ```
 
 Expect:

@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { Command } from 'commander';
+import { loadOrCreateToken } from './auth.js';
 import { getConfig } from './config.js';
 import { EventStore } from './event-store.js';
 import { HandbookStore } from './handbook-store.js';
@@ -294,6 +295,7 @@ async function runStart(opts: {
   // land in <dir>/.agents/skills/<slug>/SKILL.md for /skills-sync to fan out.
   const teamBrainSkillsDir = process.env['DISPATCH_TEAM_BRAIN_DIR'];
   const http = buildHttpServer({
+    authToken: loadOrCreateToken(cfg.home),
     eventStore,
     memoryStore,
     registry,
