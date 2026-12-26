@@ -18,6 +18,7 @@ Every earlier version's daemon listened on all network interfaces and accepted c
 
 ### After updating
 
+- If you turned the background service off (`launchctl disable`), turn it back on first: `launchctl enable gui/$(id -u)/com.dispatch.daemon`.
 - Open the app once, so it restarts the background service with the new version.
 - If you use the hooks or MCP server from a source checkout, update it and run `npm run build` in `daemon/`.
 - Scripts of your own that call the daemon must now send `Authorization: Bearer <token>`.

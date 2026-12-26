@@ -149,7 +149,7 @@ npm run lint       # biome
 node dist/index.js start &
 sleep 1
 node dist/index.js register demo "Demo workstream"
-dcurl() { printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.claude/dispatch/token)" | curl -K - "$@"; }
+dcurl() { printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.claude/dispatch/token)" | curl --noproxy '*' -K - "$@"; }
 dcurl -s -X POST 127.0.0.1:9876/hooks/session-start \
   -H 'content-type: application/json' \
   -d '{"workstream":"demo","session":"sess-abc"}'

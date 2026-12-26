@@ -33,6 +33,19 @@
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
+    <!-- The daemon is plain HTTP, and macOS 14+ blocks that to an IP address
+         unless the address is named here. -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSExceptionDomains</key>
+        <dict>
+            <key>127.0.0.1</key>
+            <dict>
+                <key>NSExceptionAllowsInsecureHTTPLoads</key>
+                <true/>
+            </dict>
+        </dict>
+    </dict>
     <key>NSHumanReadableCopyright</key>
     <string>© 2026 Dispatch.</string>
     <key>NSMainStoryboardFile</key>

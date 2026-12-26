@@ -106,7 +106,8 @@ After merge, in team-brain:
 - `/wiki-sync <PR#>` — creates/flips the ADR, updates wiki pages, archives the plan. It can pull the agent's actual rationale instead of reconstructing it from the diff:
 
   ```bash
-  curl -s -H "Authorization: Bearer $(cat ~/.claude/dispatch/token)" "127.0.0.1:9876/workstreams/<workstream-id>/adr-material?min_confidence=0.8"
+  dcurl() { printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.claude/dispatch/token)" | curl --noproxy '*' -K - "$@"; }
+  dcurl -s "127.0.0.1:9876/workstreams/<workstream-id>/adr-material?min_confidence=0.8"
   # → { decisions: [{considered, choice, rationale, confidence}], memory: "<markdown>" }
   ```
 

@@ -55,11 +55,12 @@ derive_workstream() {
 }
 
 # curl with the daemon's token. The header goes in on stdin so the token never
-# shows up in the process list. -f makes a refusal fail instead of handing the
+# shows up in the process list. --noproxy, because curl would otherwise send
+# even a 127.0.0.1 request, token and all, to $http_proxy or $ALL_PROXY. -f makes a refusal fail instead of handing the
 # error body to the caller.
 dispatch__curl() {
   token=$(cat "${DISPATCH_HOME:-$HOME/.claude/dispatch}/token" 2>/dev/null)
-  printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -K - -sf --max-time 1 "$@"
+  printf 'header = "Authorization: Bearer %s"\n' "$token" | curl --noproxy '*' -K - -sf --max-time 1 "$@"
 }
 
 dispatch_post() {

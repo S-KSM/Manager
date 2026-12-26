@@ -1,8 +1,8 @@
-// Intent: the Dispatch daemon is reachable only from this Mac and only by callers
-// that hold its token (security fix asked for after the ai-may-i.com audit).
+// The Dispatch daemon is reachable only from this Mac and only by callers that
+// hold its token.
 import { execFile } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { request as httpRequest } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -154,13 +154,14 @@ describe('daemon token file', () => {
 });
 
 describe('hook scripts', () => {
-  const run = (script: string, dispatchHome: string) => {
+  const run = (script: string, dispatchHome: string, env: Record<string, string> = {}) => {
     const child = promisify(execFile)('sh', [join(HOOKS, script)], {
       env: {
         PATH: process.env['PATH'],
         DISPATCH_HOME: dispatchHome,
         DISPATCH_PORT: String(port),
         DISPATCH_WORKSTREAM: 'demo',
+        ...env,
       },
     });
     child.child.stdin?.end('{"session_id":"s1"}');
@@ -169,6 +170,24 @@ describe('hook scripts', () => {
 
   it('record events with the token from the state folder', async () => {
     await run('session-start.sh', home);
+    const { events: recorded } = await events.readEvents('demo');
+    expect(recorded.map((e) => e.type)).toContain('session_start');
+  });
+
+  it('never hand the token to a configured web proxy', async () => {
+    const seenByProxy: string[] = [];
+    const proxy = createServer((req, res) => {
+      seenByProxy.push(req.headers.authorization ?? req.url ?? '');
+      res.end();
+    });
+    await new Promise<void>((done) => proxy.listen(0, '127.0.0.1', done));
+    const url = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
+    try {
+      await run('session-start.sh', home, { http_proxy: url, ALL_PROXY: url });
+    } finally {
+      proxy.close();
+    }
+    expect(seenByProxy).toEqual([]);
     const { events: recorded } = await events.readEvents('demo');
     expect(recorded.map((e) => e.type)).toContain('session_start');
   });

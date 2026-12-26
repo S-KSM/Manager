@@ -164,7 +164,7 @@ Everything local-only, under `~/.claude/dispatch/` (legacy `~/.claude/manager/` 
 
 The daemon listens on `127.0.0.1:9876` only, so other machines cannot reach it. It also refuses requests whose `Host` or `Origin` header is not local, and every route except `GET /health` needs the token in `~/.claude/dispatch/token`. The daemon creates that file, readable only by you, and the app, hooks and MCP server read it. Any program running as you can read it too. Remote access arrives in v1.5 with the iOS client.
 
-**Upgrading from 1.4.20 or earlier:** those versions listened on every network interface with no sign-in. After installing 1.4.21, open the app once so it restarts the background service. If you use the hooks or MCP server from a source checkout, update it and run `npm run build` in `daemon/`, or the daemon refuses them.
+**Upgrading from 1.4.20 or earlier:** those versions listened on every network interface with no sign-in. After installing 1.4.21, open the app once so it restarts the background service. If you turned that service off with `launchctl disable`, first run `launchctl enable gui/$(id -u)/com.dispatch.daemon`, or it will not start. If you use the hooks or MCP server from a source checkout, update it and run `npm run build` in `daemon/`, or the daemon refuses them.
 
 ## Where to look next
 

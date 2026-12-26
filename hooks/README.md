@@ -187,7 +187,7 @@ With the daemon running:
 ```sh
 echo '{"cwd":"/tmp"}' | DISPATCH_WORKSTREAM=demo DISPATCH_SESSION_ID=sess-1 \
   hooks/session-start.sh
-dcurl() { printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.claude/dispatch/token)" | curl -K - "$@"; }
+dcurl() { printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.claude/dispatch/token)" | curl --noproxy '*' -K - "$@"; }
 dcurl -s "http://127.0.0.1:9876/workstreams/demo/events" | jq .
 ```
 
