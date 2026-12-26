@@ -9,10 +9,10 @@
 # - arm64 only. Intel users would need a separate run with -arch x86_64
 #   AND a x86_64 build of better-sqlite3. Not supported here.
 # - Ad-hoc codesigned (`--sign -`). Gatekeeper will warn the user on first
-#   launch — they must right-click → Open to bypass. Real notarization
+#   launch. Real notarization
 #   needs an Apple Developer account; out of scope for v1.
-# - No prereq install; user must already have Node 20+. The .app spawns
-#   `node` from PATH at runtime via the launchd plist.
+# - No prereq install: the .app embeds its own Node (see fetch-node.sh) and
+#   the launchd plist runs that binary.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -160,4 +160,3 @@ echo "  - DMG: $DMG_OUT"
 echo "  - ZIP: $ZIP_OUT"
 echo ""
 echo "Note: ad-hoc signed; Gatekeeper warns on first launch."
-echo "  Workaround: right-click Dispatch.app → Open → Open."

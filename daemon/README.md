@@ -8,7 +8,7 @@ See [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) for the full data model
 
 ## Requirements
 
-- Node.js ≥ 20 (developed against Node 24)
+- Node.js ≥ 22
 - npm 10+
 
 ## Install and build
@@ -149,9 +149,10 @@ npm run lint       # biome
 node dist/index.js start &
 sleep 1
 node dist/index.js register demo "Demo workstream"
-curl -s -X POST localhost:9876/hooks/session-start \
+dcurl() { printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.claude/dispatch/token)" | curl --noproxy '*' -K - "$@"; }
+dcurl -s -X POST 127.0.0.1:9876/hooks/session-start \
   -H 'content-type: application/json' \
   -d '{"workstream":"demo","session":"sess-abc"}'
-curl -s localhost:9876/workstreams/demo/events | jq .
+dcurl -s 127.0.0.1:9876/workstreams/demo/events | jq .
 kill %1
 ```

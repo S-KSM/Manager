@@ -4,6 +4,27 @@ Versions are anchored on the macOS app's `CFBundleShortVersionString` (the Info.
 
 ---
 
+## v1.4.21 — 2026-12-26 — fix: security, the daemon is no longer reachable from the network
+
+Every earlier version's daemon listened on all network interfaces and accepted control requests with no sign-in, so anyone on the same network could run programs on your Mac. Update as soon as you can.
+
+### What's new
+
+- The daemon listens on `127.0.0.1` only.
+- Requests with a non-local `Host` or `Origin` header are refused.
+- Every route except `GET /health` needs the token in `~/.claude/dispatch/token`. The app, hooks and MCP server send it.
+- Node 22.24.0 is embedded in the app; building from source needs Node 22 or later. `ws` and `body-parser` are updated.
+- The MCP tools `file_ticket` and `transition_ticket` now call the daemon's port when `DISPATCH_PORT` is unset.
+
+### After updating
+
+- If you turned the background service off (`launchctl disable`), turn it back on first: `launchctl enable gui/$(id -u)/com.dispatch.daemon`.
+- Open the app once, so it restarts the background service with the new version.
+- If you use the hooks or MCP server from a source checkout, update it and run `npm run build` in `daemon/`.
+- Scripts of your own that call the daemon must now send `Authorization: Bearer <token>`.
+
+---
+
 ## v1.4.17 — 2026-05-09 — feat: autonomous Linear loop (transition_ticket + open_pr + WORKFLOW.build.md)
 
 Closes the "agent just builds features and manages Linear" gap. Combined with v1.4.10–v1.4.16 the autonomous flow is now:

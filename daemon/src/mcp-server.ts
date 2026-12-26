@@ -7,6 +7,8 @@ import {
   ListToolsRequestSchema,
   type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
+import { readToken } from './auth.js';
+import { getConfig } from './config.js';
 import type { EventStore, ManagerEvent, ManagerEventType } from './event-store.js';
 import type { InterventionQueue } from './intervention-queue.js';
 import type { MemoryStore } from './memory-store.js';
@@ -54,6 +56,8 @@ interface BuildOptions {
   daemonUrl?: string;
   /** Test seam — override fetch for `file_ticket`. */
   fetchImpl?: typeof fetch;
+  /** Test seam; defaults to the token file in the state folder. */
+  readAuthToken?: () => string | null;
   /**
    * v1.4.17 — Test seam for `open_pr`'s git/gh spawns. Production wires
    * `child_process.spawn`; tests inject a stub that returns canned exit
@@ -282,7 +286,16 @@ export function buildMcpServer(opts: BuildOptions): Server {
   const askUserPollMs = opts.askUserPollMs ?? 1000;
   const askUserDefaultTimeoutSec = opts.askUserDefaultTimeoutSec ?? 300;
   const askUserMaxTimeoutSec = opts.askUserMaxTimeoutSec ?? 3600;
-  const daemonUrl = opts.daemonUrl ?? `http://127.0.0.1:${process.env['DISPATCH_PORT'] ?? '8787'}`;
+  const daemonUrl = opts.daemonUrl ?? `http://127.0.0.1:${getConfig().httpPort}`;
+  const readAuthToken = opts.readAuthToken ?? (() => readToken(getConfig().home));
+  // Read per call: the daemon may create the token after this process starts.
+  const daemonHeaders = (): Record<string, string> => {
+    const token = readAuthToken();
+    return {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    };
+  };
   const fetchImpl = opts.fetchImpl ?? fetch;
   const server = new Server(
     {
@@ -485,7 +498,7 @@ export function buildMcpServer(opts: BuildOptions): Server {
         try {
           resp = await fetchImpl(`${daemonUrl}/trackers/transition`, {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers: daemonHeaders(),
             body: JSON.stringify(reqBody),
           });
         } catch (err) {
@@ -546,7 +559,7 @@ export function buildMcpServer(opts: BuildOptions): Server {
         try {
           resp = await fetchImpl(`${daemonUrl}/trackers/issues`, {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers: daemonHeaders(),
             body: JSON.stringify(body),
           });
         } catch (err) {

@@ -292,7 +292,11 @@ export class AgentRunner {
     const eventStore = this.eventStore;
     const command = opts.command ?? DEFAULT_TMUX_COMMAND;
     const tmuxSession = `dispatch-${sanitizeTmuxToken(opts.workstreamId)}-${sessionId}`;
-    const paneEnv = `export DISPATCH_WORKSTREAM=${shQuote(opts.workstreamId)} DISPATCH_SESSION_ID=${shQuote(sessionId)};`;
+    // A tmux server keeps the environment it was started with, so the state
+    // folder (where hooks find the daemon's token) is passed explicitly.
+    const home = process.env['DISPATCH_HOME'];
+    const homeEnv = home ? ` DISPATCH_HOME=${shQuote(home)}` : '';
+    const paneEnv = `export DISPATCH_WORKSTREAM=${shQuote(opts.workstreamId)} DISPATCH_SESSION_ID=${shQuote(sessionId)}${homeEnv};`;
 
     log('agent_runner.tmux_spawn', {
       issue: opts.issue.identifier,

@@ -112,7 +112,15 @@ The legacy `dispatch start --mcp-stdio` mode (HTTP + MCP in one process) is kept
 
 #### HTTP + WebSocket API contract
 
-Localhost-only in v0/v0.5/v1; auth + remote binding land in v1.5. Default port 9876, override via `DISPATCH_PORT`. Responses are naked JSON (no envelope wrapping); errors are `{error: string}` with the HTTP status code. All Workstream payloads use the snake_case wire format documented under "Workstream" below.
+The daemon binds to `127.0.0.1`; remote binding lands in v1.5. Default port 9876, override via `DISPATCH_PORT`.
+
+Every HTTP request and WebSocket upgrade is checked before it is handled (`daemon/src/auth.ts`):
+
+- `Host` must be `127.0.0.1`, `localhost` or `[::1]`, which stops a web page that rebinds its own name to the loopback address. An `Origin`, when sent, must be local too. Otherwise 403.
+- `Authorization: Bearer <token>` is required on every route except `GET /health`. Otherwise 401.
+- The token is 32 random bytes in hex at `$DISPATCH_HOME/token` (default `~/.claude/dispatch/token`), mode 0600. The daemon creates it; the app, hooks and MCP server read it. It separates users, not programs: anything running as the same user can read it.
+
+ Responses are naked JSON (no envelope wrapping); errors are `{error: string}` with the HTTP status code. All Workstream payloads use the snake_case wire format documented under "Workstream" below.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -538,6 +546,6 @@ The reports surface lets the human (or the scheduler) generate written updates s
 
 ## Open architectural questions
 
-1. **API auth for remote/mobile**: how clients authenticate when the daemon is exposed beyond localhost. Deferred to v1.5; localhost-only for v0/v0.5/v1.
+1. **API auth for remote/mobile**: how clients on other machines get a credential once the daemon is exposed beyond loopback (today's token is a local file). Deferred to v1.5.
 2. **Multi-machine workstreams**: do workstreams ever span machines (laptop + cloud)? Out of scope for v0; assume single-machine.
 3. **Skill broadcast storage**: shared team handbook is one Markdown file vs one file per skill. Decided when v1 begins.

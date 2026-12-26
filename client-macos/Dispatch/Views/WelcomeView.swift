@@ -99,7 +99,8 @@ struct WelcomeView: View {
                     .font(Resona.Typography.headline)
                 VStack(alignment: .leading, spacing: 6) {
                     bullet("First launch — the launchd agent is still starting. Click Start daemon below.")
-                    bullet("Node 20+ not on PATH. The daemon shells out to `node`; install via `brew install node`.")
+                    bullet("You turned the background service off. Run `launchctl enable gui/$(id -u)/com.dispatch.daemon` in Terminal, then click Start daemon.")
+                    bullet("Source installs only: Node 22+ not on PATH. The packaged app runs its own Node.")
                     bullet("Port 9876 occupied by something else.")
                 }
                 .font(.callout)

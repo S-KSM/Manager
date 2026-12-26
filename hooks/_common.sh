@@ -10,7 +10,8 @@
 # out — hooks must never break the agent's loop.
 
 DISPATCH_PORT="${DISPATCH_PORT:-9876}"
-DISPATCH_HOST="${DISPATCH_HOST:-127.0.0.1}"
+# Not overridable: the token below must only ever go to this Mac.
+DISPATCH_HOST="127.0.0.1"
 
 # Escape a string for inclusion in a JSON literal value (no surrounding quotes).
 # Handles backslash, double-quote, and a couple of common control chars.
@@ -51,6 +52,15 @@ derive_workstream() {
     echo "[dispatch-hook] workstream auto-derived as '$slug' from $reason ($src)" >&2
   fi
   printf '%s' "$slug"
+}
+
+# curl with the daemon's token. The header goes in on stdin so the token never
+# shows up in the process list. --noproxy, because curl would otherwise send
+# even a 127.0.0.1 request, token and all, to $http_proxy or $ALL_PROXY. -f makes a refusal fail instead of handing the
+# error body to the caller.
+dispatch__curl() {
+  token=$(cat "${DISPATCH_HOME:-$HOME/.claude/dispatch}/token" 2>/dev/null)
+  printf 'header = "Authorization: Bearer %s"\n' "$token" | curl --noproxy '*' -K - -sf --max-time 1 "$@"
 }
 
 dispatch_post() {
@@ -105,21 +115,20 @@ dispatch_post() {
   fi
 
   url="http://${DISPATCH_HOST}:${DISPATCH_PORT}/hooks/${hook_name}"
-  # Fail-soft: -s silences progress, --max-time 1 prevents hanging the agent
-  # if the daemon is down. Errors logged to stderr and swallowed.
-  if ! curl -s --max-time 1 -X POST "$url" \
+  # Fail-soft: errors are logged to stderr and swallowed.
+  if ! dispatch__curl -X POST "$url" \
         -H 'content-type: application/json' \
         -d "$enriched" >/dev/null 2>&1; then
-    echo "[dispatch-hook] $hook_name: daemon unreachable at $url" >&2
+    echo "[dispatch-hook] $hook_name: daemon unreachable or refused at $url" >&2
   fi
   # Always succeed.
   return 0
 }
 
 # dispatch_get <path> — GET against the Dispatch daemon. Mirrors dispatch_post's
-# fail-soft discipline: curl -s --max-time 1, never blocks the agent. Prints
-# the response body on stdout when curl reports success; returns non-zero on
-# transport failure (caller should treat that as "no data, do nothing").
+# fail-soft discipline and never blocks the agent. Prints the response body on
+# stdout on a 2xx; returns non-zero on transport failure or an error status
+# (caller should treat that as "no data, do nothing").
 dispatch_get() {
   path="$1"
   if [ -z "$path" ]; then
@@ -127,8 +136,8 @@ dispatch_get() {
     return 1
   fi
   url="http://${DISPATCH_HOST}:${DISPATCH_PORT}${path}"
-  body=$(curl -s --max-time 1 "$url" 2>/dev/null) || {
-    echo "[dispatch-hook] GET $url: transport error" >&2
+  body=$(dispatch__curl "$url" 2>/dev/null) || {
+    echo "[dispatch-hook] GET $url: daemon unreachable or refused" >&2
     return 1
   }
   printf '%s' "$body"
@@ -146,10 +155,10 @@ dispatch_post_json() {
     return 1
   fi
   url="http://${DISPATCH_HOST}:${DISPATCH_PORT}${path}"
-  if ! curl -s --max-time 1 -X POST "$url" \
+  if ! dispatch__curl -X POST "$url" \
         -H 'content-type: application/json' \
         -d "$body" >/dev/null 2>&1; then
-    echo "[dispatch-hook] POST $url: daemon unreachable" >&2
+    echo "[dispatch-hook] POST $url: daemon unreachable or refused" >&2
     return 1
   fi
   return 0

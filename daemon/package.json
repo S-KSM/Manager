@@ -1,11 +1,11 @@
 {
   "name": "@dispatch/daemon",
-  "version": "1.4.20",
+  "version": "1.4.21",
   "private": true,
   "description": "Dispatch daemon — local MCP + HTTP/WS brain for supervising AI agents.",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "main": "dist/index.js",
   "bin": {
@@ -30,7 +30,7 @@
     "croner": "^9.0.0",
     "express": "^5.2.1",
     "js-yaml": "^4.1.1",
-    "ws": "^8.20.0"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.14",

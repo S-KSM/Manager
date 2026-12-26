@@ -20,7 +20,7 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'cjs',
-  target: 'node20',
+  target: 'node22',
   // Native + side-effecting Node addons must stay external. better-sqlite3
   // loads a .node binary; the rest are stdlib aliases that esbuild would
   // otherwise try to bundle.

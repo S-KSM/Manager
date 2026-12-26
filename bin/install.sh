@@ -145,8 +145,8 @@ check_prereqs() {
   if command -v node >/dev/null 2>&1; then
     nv=$(node --version 2>/dev/null | sed 's/^v//')
     nmajor=$(printf '%s' "$nv" | cut -d. -f1)
-    if [ "${nmajor:-0}" -lt 20 ] 2>/dev/null; then
-      warn "node $nv found but Dispatch needs Node 20+. Upgrade with: brew install node"
+    if [ "${nmajor:-0}" -lt 22 ] 2>/dev/null; then
+      warn "node $nv found but Dispatch needs Node 22+. Upgrade with: brew install node"
       pre_fail=1
     else
       ok "node $nv"

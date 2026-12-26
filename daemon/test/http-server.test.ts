@@ -21,6 +21,24 @@ import { SkillProposalsStore } from '../src/skill-proposals.js';
 import { WorkstreamLinksStore } from '../src/workstream-links-store.js';
 import { WorkstreamRegistry } from '../src/workstream.js';
 
+const TOKEN = 'b'.repeat(64);
+
+/**
+ * A server listening as the daemon does. Left to itself supertest listens on the
+ * wildcard address, where another program's 127.0.0.1 listener on the same port
+ * takes the request and answers in the server's place.
+ */
+async function start(opts: Parameters<typeof buildHttpServer>[0]) {
+  const server = buildHttpServer(opts);
+  await server.listen(0);
+  return server;
+}
+
+/** A client that presents the daemon's token, as the app and hooks do. */
+function api(server: HttpServerHandle) {
+  return request.agent(server.httpServer).set('Authorization', `Bearer ${TOKEN}`);
+}
+
 describe('HTTP server', () => {
   let dir: string;
   let registry: WorkstreamRegistry;
@@ -60,7 +78,8 @@ describe('HTTP server', () => {
     });
     settings = new SettingsStore(join(dir, 'settings.json'));
     workstreamLinks = new WorkstreamLinksStore(join(dir, 'db.sqlite'));
-    handle = buildHttpServer({
+    handle = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore,
       registry,
@@ -98,18 +117,18 @@ describe('HTTP server', () => {
   });
 
   it('register workstream → POST hook → events endpoint contains it', async () => {
-    const create = await request(handle.app)
+    const create = await api(handle)
       .post('/workstreams')
       .send({ id: 'demo', title: 'Demo workstream' });
     expect(create.status).toBe(201);
     expect(create.body.workstream_id).toBe('demo');
 
-    const hook = await request(handle.app)
+    const hook = await api(handle)
       .post('/hooks/session-start')
       .send({ workstream: 'demo', session: 'sess-abc', cwd: '/tmp' });
     expect(hook.status).toBe(202);
 
-    const events = await request(handle.app).get('/workstreams/demo/events');
+    const events = await api(handle).get('/workstreams/demo/events');
     expect(events.status).toBe(200);
     expect(events.body).toHaveLength(1);
     expect(events.body[0].type).toBe('session_start');
@@ -120,17 +139,17 @@ describe('HTTP server', () => {
   });
 
   it('returns 404 for unknown workstream', async () => {
-    const r = await request(handle.app).get('/workstreams/missing');
+    const r = await api(handle).get('/workstreams/missing');
     expect(r.status).toBe(404);
-    const e = await request(handle.app).get('/workstreams/missing/events');
+    const e = await api(handle).get('/workstreams/missing/events');
     expect(e.status).toBe(404);
   });
 
   it('lists workstreams and exposes detail with sessions (snake_case wire format)', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'a', title: 'A' });
-    await request(handle.app).post('/hooks/session-start').send({ workstream: 'a', session: 's1' });
+    await api(handle).post('/workstreams').send({ id: 'a', title: 'A' });
+    await api(handle).post('/hooks/session-start').send({ workstream: 'a', session: 's1' });
 
-    const list = await request(handle.app).get('/workstreams');
+    const list = await api(handle).get('/workstreams');
     expect(list.status).toBe(200);
     expect(Array.isArray(list.body)).toBe(true);
     expect(list.body).toHaveLength(1);
@@ -145,28 +164,28 @@ describe('HTTP server', () => {
     expect(list.body[0]).toHaveProperty('latest_activity');
     expect(list.body[0]).toHaveProperty('last_event_at');
 
-    const detail = await request(handle.app).get('/workstreams/a');
+    const detail = await api(handle).get('/workstreams/a');
     expect(detail.status).toBe(200);
     expect(detail.body.workstream_id).toBe('a');
     expect(detail.body.sessions).toEqual(['s1']);
   });
 
   it('exposes /health for client live-vs-mock probe', async () => {
-    const r = await request(handle.app).get('/health');
+    const r = await api(handle).get('/health');
     expect(r.status).toBe(200);
     expect(r.body.ok).toBe(true);
   });
 
   it('memory endpoint returns markdown', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'b', title: 'B' });
-    const r = await request(handle.app).get('/workstreams/b/memory');
+    await api(handle).post('/workstreams').send({ id: 'b', title: 'B' });
+    const r = await api(handle).get('/workstreams/b/memory');
     expect(r.status).toBe(200);
     expect(r.headers['content-type']).toContain('text/markdown');
   });
 
   it('POST /interventions (snake_case) persists; visible via GET pending', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'c', title: 'C' });
-    const r = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'c', title: 'C' });
+    const r = await api(handle)
       .post('/interventions')
       .send({ workstream_id: 'c', kind: 'nudge', payload: { message: 'hi' } });
     expect(r.status).toBe(201);
@@ -176,7 +195,7 @@ describe('HTTP server', () => {
     expect(r.body.payload.message).toBe('hi');
     expect(r.body.delivered_at).toBeNull();
 
-    const pending = await request(handle.app).get('/workstreams/c/interventions/pending');
+    const pending = await api(handle).get('/workstreams/c/interventions/pending');
     expect(pending.status).toBe(200);
     expect(Array.isArray(pending.body)).toBe(true);
     expect(pending.body).toHaveLength(1);
@@ -184,8 +203,8 @@ describe('HTTP server', () => {
   });
 
   it('POST /interventions (camelCase body) is accepted for backwards-compat', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'c2', title: 'C2' });
-    const r = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'c2', title: 'C2' });
+    const r = await api(handle)
       .post('/interventions')
       .send({ workstreamId: 'c2', kind: 'nudge', payload: { message: 'legacy' } });
     expect(r.status).toBe(201);
@@ -193,8 +212,8 @@ describe('HTTP server', () => {
   });
 
   it('POST /interventions rollback without rollback_to_decision_id → 400', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'c3', title: 'C3' });
-    const r = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'c3', title: 'C3' });
+    const r = await api(handle)
       .post('/interventions')
       .send({ workstream_id: 'c3', kind: 'rollback', payload: { message: 'go back' } });
     expect(r.status).toBe(400);
@@ -202,8 +221,8 @@ describe('HTTP server', () => {
   });
 
   it('POST /interventions rollback with rollback_to_decision_id → 201', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'c4', title: 'C4' });
-    const r = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'c4', title: 'C4' });
+    const r = await api(handle)
       .post('/interventions')
       .send({
         workstream_id: 'c4',
@@ -215,34 +234,34 @@ describe('HTTP server', () => {
   });
 
   it('POST /interventions with unknown workstream → 404', async () => {
-    const r = await request(handle.app)
+    const r = await api(handle)
       .post('/interventions')
       .send({ workstream_id: 'nope', kind: 'nudge', payload: { message: 'x' } });
     expect(r.status).toBe(404);
   });
 
   it('POST /interventions with bad kind → 400', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'c5', title: 'C5' });
-    const r = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'c5', title: 'C5' });
+    const r = await api(handle)
       .post('/interventions')
       .send({ workstream_id: 'c5', kind: 'bogus', payload: {} });
     expect(r.status).toBe(400);
   });
 
   it('GET /workstreams/:id/interventions/pending → 404 for unknown workstream', async () => {
-    const r = await request(handle.app).get('/workstreams/missing/interventions/pending');
+    const r = await api(handle).get('/workstreams/missing/interventions/pending');
     expect(r.status).toBe(404);
   });
 
   it('POST ack empties pending and appends intervention_delivered event', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'd', title: 'D' });
-    const enq = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'd', title: 'D' });
+    const enq = await api(handle)
       .post('/interventions')
       .send({ workstream_id: 'd', kind: 'nudge', payload: { message: 'wakeup' } });
     expect(enq.status).toBe(201);
     const id = enq.body.id as string;
 
-    const ack = await request(handle.app)
+    const ack = await api(handle)
       .post('/workstreams/d/interventions/ack')
       .send({ ids: [id] });
     expect(ack.status).toBe(200);
@@ -251,10 +270,10 @@ describe('HTTP server', () => {
     expect(ack.body[0].id).toBe(id);
     expect(ack.body[0].delivered_at).not.toBeNull();
 
-    const pending = await request(handle.app).get('/workstreams/d/interventions/pending');
+    const pending = await api(handle).get('/workstreams/d/interventions/pending');
     expect(pending.body).toHaveLength(0);
 
-    const events = await request(handle.app).get('/workstreams/d/events');
+    const events = await api(handle).get('/workstreams/d/events');
     const delivered = (
       events.body as Array<{ type: string; payload?: Record<string, unknown> }>
     ).filter((e) => e.type === 'intervention_delivered');
@@ -265,20 +284,20 @@ describe('HTTP server', () => {
   });
 
   it('POST ack with missing ids body → 400', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'e', title: 'E' });
-    const r = await request(handle.app).post('/workstreams/e/interventions/ack').send({});
+    await api(handle).post('/workstreams').send({ id: 'e', title: 'E' });
+    const r = await api(handle).post('/workstreams/e/interventions/ack').send({});
     expect(r.status).toBe(400);
   });
 
   it('POST ack with empty ids array → 400', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'f', title: 'F' });
-    const r = await request(handle.app).post('/workstreams/f/interventions/ack').send({ ids: [] });
+    await api(handle).post('/workstreams').send({ id: 'f', title: 'F' });
+    const r = await api(handle).post('/workstreams/f/interventions/ack').send({ ids: [] });
     expect(r.status).toBe(400);
   });
 
   it('POST /workstreams/:id/interventions/:intId/answer records choice + emits intervention_delivered', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'q', title: 'Q' });
-    const enq = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'q', title: 'Q' });
+    const enq = await api(handle)
       .post('/interventions')
       .send({
         workstream_id: 'q',
@@ -290,7 +309,7 @@ describe('HTTP server', () => {
     expect(enq.status).toBe(201);
     const intId = enq.body.id as string;
 
-    const ans = await request(handle.app)
+    const ans = await api(handle)
       .post(`/workstreams/q/interventions/${intId}/answer`)
       .send({ choice: 'yes' });
     expect(ans.status).toBe(200);
@@ -298,12 +317,12 @@ describe('HTTP server', () => {
     expect(ans.body.payload.question_answer.choice).toBe('yes');
 
     // Replay rejected — already answered.
-    const replay = await request(handle.app)
+    const replay = await api(handle)
       .post(`/workstreams/q/interventions/${intId}/answer`)
       .send({ choice: 'no' });
     expect(replay.status).toBe(409);
 
-    const events = await request(handle.app).get('/workstreams/q/events');
+    const events = await api(handle).get('/workstreams/q/events');
     const delivered = (
       events.body as Array<{ type: string; payload?: Record<string, unknown> }>
     ).filter((e) => e.type === 'intervention_delivered');
@@ -311,38 +330,38 @@ describe('HTTP server', () => {
   });
 
   it('POST .../answer rejects choice that does not match options', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'q2', title: 'Q2' });
-    const enq = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'q2', title: 'Q2' });
+    const enq = await api(handle)
       .post('/interventions')
       .send({
         workstream_id: 'q2',
         kind: 'question_required',
         payload: { question_request: { question: 'Pick', options: ['a', 'b'] } },
       });
-    const r = await request(handle.app)
+    const r = await api(handle)
       .post(`/workstreams/q2/interventions/${enq.body.id}/answer`)
       .send({ choice: 'c' });
     expect(r.status).toBe(400);
   });
 
   it('POST .../answer rejects freetext when allow_freetext is unset', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'q3', title: 'Q3' });
-    const enq = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'q3', title: 'Q3' });
+    const enq = await api(handle)
       .post('/interventions')
       .send({
         workstream_id: 'q3',
         kind: 'question_required',
         payload: { question_request: { question: 'Pick', options: ['a'] } },
       });
-    const r = await request(handle.app)
+    const r = await api(handle)
       .post(`/workstreams/q3/interventions/${enq.body.id}/answer`)
       .send({ freetext: 'something else' });
     expect(r.status).toBe(400);
   });
 
   it('POST .../answer accepts freetext when allow_freetext was set', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'q4', title: 'Q4' });
-    const enq = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'q4', title: 'Q4' });
+    const enq = await api(handle)
       .post('/interventions')
       .send({
         workstream_id: 'q4',
@@ -351,7 +370,7 @@ describe('HTTP server', () => {
           question_request: { question: 'Why?', allow_freetext: true },
         },
       });
-    const r = await request(handle.app)
+    const r = await api(handle)
       .post(`/workstreams/q4/interventions/${enq.body.id}/answer`)
       .send({ freetext: 'because' });
     expect(r.status).toBe(200);
@@ -359,17 +378,17 @@ describe('HTTP server', () => {
   });
 
   it('POST ack is idempotent — re-acking the same id is a 200 with empty array', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'g', title: 'G' });
-    const enq = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'g', title: 'G' });
+    const enq = await api(handle)
       .post('/interventions')
       .send({ workstream_id: 'g', kind: 'nudge', payload: { message: 'hi' } });
     const id = enq.body.id as string;
-    const first = await request(handle.app)
+    const first = await api(handle)
       .post('/workstreams/g/interventions/ack')
       .send({ ids: [id] });
     expect(first.status).toBe(200);
     expect(first.body).toHaveLength(1);
-    const second = await request(handle.app)
+    const second = await api(handle)
       .post('/workstreams/g/interventions/ack')
       .send({ ids: [id] });
     expect(second.status).toBe(200);
@@ -377,12 +396,12 @@ describe('HTTP server', () => {
   });
 
   it('rejects malformed workstream creates', async () => {
-    const r = await request(handle.app).post('/workstreams').send({ id: 'x' });
+    const r = await api(handle).post('/workstreams').send({ id: 'x' });
     expect(r.status).toBe(400);
   });
 
   it('GET /workstreams/:id returns real projections from the event log', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'p1', title: 'P1' });
+    await api(handle).post('/workstreams').send({ id: 'p1', title: 'P1' });
     // Seed a curated event sequence directly via the event store.
     await eventStore.appendEvent('p1', {
       ts: '2026-05-02T10:00:00Z',
@@ -406,7 +425,7 @@ describe('HTTP server', () => {
       },
     });
 
-    const detail = await request(handle.app).get('/workstreams/p1');
+    const detail = await api(handle).get('/workstreams/p1');
     expect(detail.status).toBe(200);
     expect(detail.body.current_subgoal).toBe('migrate auth queries');
     expect(detail.body.latest_confidence).toBe(0.72);
@@ -414,7 +433,7 @@ describe('HTTP server', () => {
   });
 
   it('GET /workstreams reflects needs_attention=true after a blocked event', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'p2', title: 'P2' });
+    await api(handle).post('/workstreams').send({ id: 'p2', title: 'P2' });
     await eventStore.appendEvent('p2', {
       ts: '2026-05-02T10:00:00Z',
       workstream_id: 'p2',
@@ -423,7 +442,7 @@ describe('HTTP server', () => {
       id: 'blk_1',
       payload: { reason: 'need creds' },
     });
-    const list = await request(handle.app).get('/workstreams');
+    const list = await api(handle).get('/workstreams');
     expect(list.status).toBe(200);
     const p2 = (list.body as Array<{ workstream_id: string; needs_attention: boolean }>).find(
       (w) => w.workstream_id === 'p2',
@@ -432,7 +451,7 @@ describe('HTTP server', () => {
   });
 
   it('GET /workstreams/:id/decisions/:decisionId returns the full event envelope', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'd1', title: 'D1' });
+    await api(handle).post('/workstreams').send({ id: 'd1', title: 'D1' });
     await eventStore.appendEvent('d1', {
       ts: '2026-05-02T10:00:00Z',
       workstream_id: 'd1',
@@ -447,7 +466,7 @@ describe('HTTP server', () => {
         confidence: 0.72,
       },
     });
-    const r = await request(handle.app).get('/workstreams/d1/decisions/dec_07');
+    const r = await api(handle).get('/workstreams/d1/decisions/dec_07');
     expect(r.status).toBe(200);
     expect(r.body.id).toBe('dec_07');
     expect(r.body.type).toBe('decision');
@@ -460,18 +479,18 @@ describe('HTTP server', () => {
   });
 
   it('GET /workstreams/:id/decisions/:decisionId → 404 for unknown decision', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'd2', title: 'D2' });
-    const r = await request(handle.app).get('/workstreams/d2/decisions/nope');
+    await api(handle).post('/workstreams').send({ id: 'd2', title: 'D2' });
+    const r = await api(handle).get('/workstreams/d2/decisions/nope');
     expect(r.status).toBe(404);
   });
 
   it('GET /workstreams/:id/decisions/:decisionId → 404 for unknown workstream', async () => {
-    const r = await request(handle.app).get('/workstreams/missing/decisions/dec_01');
+    const r = await api(handle).get('/workstreams/missing/decisions/dec_01');
     expect(r.status).toBe(404);
   });
 
   it('GET /workstreams/:id/adr-material returns decisions ≥0.8 confidence plus memory Markdown', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'adr1', title: 'ADR1' });
+    await api(handle).post('/workstreams').send({ id: 'adr1', title: 'ADR1' });
     await eventStore.appendEvent('adr1', {
       ts: '2026-05-02T10:00:00Z',
       workstream_id: 'adr1',
@@ -490,7 +509,7 @@ describe('HTTP server', () => {
     });
     await memoryStore.updateSection('adr1', 'Current state', 'Migration in progress.');
 
-    const r = await request(handle.app).get('/workstreams/adr1/adr-material');
+    const r = await api(handle).get('/workstreams/adr1/adr-material');
     expect(r.status).toBe(200);
     expect(r.body.workstream_id).toBe('adr1');
     expect(r.body.min_confidence).toBe(0.8);
@@ -505,7 +524,7 @@ describe('HTTP server', () => {
   });
 
   it('GET /workstreams/:id/adr-material honors a ?min_confidence= override', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'adr2', title: 'ADR2' });
+    await api(handle).post('/workstreams').send({ id: 'adr2', title: 'ADR2' });
     await eventStore.appendEvent('adr2', {
       ts: '2026-05-02T10:00:00Z',
       workstream_id: 'adr2',
@@ -513,14 +532,14 @@ describe('HTTP server', () => {
       id: 'dec_mid',
       payload: { considered: [], choice: 'C', rationale: 'r', confidence: 0.5 },
     });
-    const r = await request(handle.app).get('/workstreams/adr2/adr-material?min_confidence=0.3');
+    const r = await api(handle).get('/workstreams/adr2/adr-material?min_confidence=0.3');
     expect(r.status).toBe(200);
     expect(r.body.min_confidence).toBe(0.3);
     expect(r.body.decisions).toHaveLength(1);
   });
 
   it('GET /workstreams/:id/adr-material → 404 for unknown workstream', async () => {
-    const r = await request(handle.app).get('/workstreams/missing/adr-material');
+    const r = await api(handle).get('/workstreams/missing/adr-material');
     expect(r.status).toBe(404);
   });
 
@@ -546,7 +565,8 @@ describe('HTTP server', () => {
 
   it('GET /orchestrator/state is late-bound: a getter that becomes non-null after build is honored', async () => {
     const holder: { current: ReturnType<typeof fakeOrchestrator> | null } = { current: null };
-    const h2 = buildHttpServer({
+    const h2 = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory-orch1')),
       registry,
@@ -562,9 +582,9 @@ describe('HTTP server', () => {
       },
     } as unknown as Parameters<typeof buildHttpServer>[0]);
     try {
-      expect((await request(h2.app).get('/orchestrator/state')).status).toBe(404);
+      expect((await api(h2).get('/orchestrator/state')).status).toBe(404);
       holder.current = fakeOrchestrator([]);
-      const r = await request(h2.app).get('/orchestrator/state');
+      const r = await api(h2).get('/orchestrator/state');
       expect(r.status).toBe(200);
       expect(r.body.counts.running).toBe(0);
     } finally {
@@ -573,7 +593,8 @@ describe('HTTP server', () => {
   });
 
   it('GET /orchestrator/state merges tracker/runtime/workflow meta, workstream ids and tmux attach', async () => {
-    const h2 = buildHttpServer({
+    const h2 = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory-orch2')),
       registry,
@@ -607,7 +628,7 @@ describe('HTTP server', () => {
       },
     } as unknown as Parameters<typeof buildHttpServer>[0]);
     try {
-      const r = await request(h2.app).get('/orchestrator/state');
+      const r = await api(h2).get('/orchestrator/state');
       expect(r.status).toBe(200);
       expect(r.body.tracker_kind).toBe('team-brain');
       expect(r.body.agent_runtime).toBe('claude-code-tmux');
@@ -626,7 +647,8 @@ describe('HTTP server', () => {
   });
 
   it('workstream wire format carries autonomous_running derived from the orchestrator running set', async () => {
-    const h2 = buildHttpServer({
+    const h2 = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory-orch3')),
       registry,
@@ -640,11 +662,11 @@ describe('HTTP server', () => {
       orchestrator: fakeOrchestrator([{ issue_id: 'ENG-7', identifier: 'ENG-7' }]),
     } as unknown as Parameters<typeof buildHttpServer>[0]);
     try {
-      await request(h2.app).post('/workstreams').send({ id: 'eng-7', title: 'Seven' });
-      await request(h2.app).post('/workstreams').send({ id: 'manual', title: 'Manual' });
-      const auto = await request(h2.app).get('/workstreams/eng-7');
+      await api(h2).post('/workstreams').send({ id: 'eng-7', title: 'Seven' });
+      await api(h2).post('/workstreams').send({ id: 'manual', title: 'Manual' });
+      const auto = await api(h2).get('/workstreams/eng-7');
       expect(auto.body.autonomous_running).toBe(true);
-      const manual = await request(h2.app).get('/workstreams/manual');
+      const manual = await api(h2).get('/workstreams/manual');
       expect(manual.body.autonomous_running).toBe(false);
     } finally {
       await h2.close();
@@ -652,20 +674,20 @@ describe('HTTP server', () => {
   });
 
   it('workstream wire format reports autonomous_running=false when no orchestrator is wired', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'plain', title: 'Plain' });
-    const r = await request(handle.app).get('/workstreams/plain');
+    await api(handle).post('/workstreams').send({ id: 'plain', title: 'Plain' });
+    const r = await api(handle).get('/workstreams/plain');
     expect(r.body.autonomous_running).toBe(false);
   });
 
   // ---- Lifecycle: PATCH / DELETE ----------------------------------------
 
   it('PATCH /workstreams/:id sets status (active → paused) and emits workstream_updated', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'lc1', title: 'LC1' });
-    const r = await request(handle.app).patch('/workstreams/lc1').send({ status: 'paused' });
+    await api(handle).post('/workstreams').send({ id: 'lc1', title: 'LC1' });
+    const r = await api(handle).patch('/workstreams/lc1').send({ status: 'paused' });
     expect(r.status).toBe(200);
     expect(r.body.status).toBe('paused');
     expect(r.body.workstream_id).toBe('lc1');
-    const events = await request(handle.app).get('/workstreams/lc1/events');
+    const events = await api(handle).get('/workstreams/lc1/events');
     const updates = (
       events.body as Array<{ type: string; payload?: Record<string, unknown> }>
     ).filter((e) => e.type === 'workstream_updated');
@@ -679,11 +701,11 @@ describe('HTTP server', () => {
   });
 
   it('PATCH /workstreams/:id sets title and emits workstream_updated', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'lc2', title: 'LC2' });
-    const r = await request(handle.app).patch('/workstreams/lc2').send({ title: 'LC2 renamed' });
+    await api(handle).post('/workstreams').send({ id: 'lc2', title: 'LC2' });
+    const r = await api(handle).patch('/workstreams/lc2').send({ title: 'LC2 renamed' });
     expect(r.status).toBe(200);
     expect(r.body.title).toBe('LC2 renamed');
-    const events = await request(handle.app).get('/workstreams/lc2/events');
+    const events = await api(handle).get('/workstreams/lc2/events');
     const updates = (
       events.body as Array<{ type: string; payload?: Record<string, unknown> }>
     ).filter((e) => e.type === 'workstream_updated');
@@ -697,19 +719,19 @@ describe('HTTP server', () => {
   });
 
   it('PATCH /workstreams/:id with invalid status → 400 mentioning backlog', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'lc3', title: 'LC3' });
-    const r = await request(handle.app).patch('/workstreams/lc3').send({ status: 'bogus' });
+    await api(handle).post('/workstreams').send({ id: 'lc3', title: 'LC3' });
+    const r = await api(handle).patch('/workstreams/lc3').send({ status: 'bogus' });
     expect(r.status).toBe(400);
     expect(typeof r.body.error).toBe('string');
     expect(r.body.error).toContain('backlog');
   });
 
   it('PATCH /workstreams/:id sets status to backlog and emits workstream_updated', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'lcb', title: 'LCB' });
-    const r = await request(handle.app).patch('/workstreams/lcb').send({ status: 'backlog' });
+    await api(handle).post('/workstreams').send({ id: 'lcb', title: 'LCB' });
+    const r = await api(handle).patch('/workstreams/lcb').send({ status: 'backlog' });
     expect(r.status).toBe(200);
     expect(r.body.status).toBe('backlog');
-    const events = await request(handle.app).get('/workstreams/lcb/events');
+    const events = await api(handle).get('/workstreams/lcb/events');
     const updates = (
       events.body as Array<{ type: string; payload?: Record<string, unknown> }>
     ).filter((e) => e.type === 'workstream_updated');
@@ -723,29 +745,29 @@ describe('HTTP server', () => {
   });
 
   it('PATCH /workstreams/:id on unknown id → 404', async () => {
-    const r = await request(handle.app).patch('/workstreams/nope').send({ status: 'paused' });
+    const r = await api(handle).patch('/workstreams/nope').send({ status: 'paused' });
     expect(r.status).toBe(404);
   });
 
   it('DELETE /workstreams/:id soft-deletes (status=retired) and returns the wire object', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'lc4', title: 'LC4' });
-    const r = await request(handle.app).delete('/workstreams/lc4');
+    await api(handle).post('/workstreams').send({ id: 'lc4', title: 'LC4' });
+    const r = await api(handle).delete('/workstreams/lc4');
     expect(r.status).toBe(200);
     expect(r.body.status).toBe('retired');
-    const detail = await request(handle.app).get('/workstreams/lc4');
+    const detail = await api(handle).get('/workstreams/lc4');
     expect(detail.body.status).toBe('retired');
   });
 
   it('DELETE /workstreams/:id on unknown id → 404', async () => {
-    const r = await request(handle.app).delete('/workstreams/missing');
+    const r = await api(handle).delete('/workstreams/missing');
     expect(r.status).toBe(404);
   });
 
   // ---- Digest -----------------------------------------------------------
 
   it('GET /digest aggregates totals and highlights across workstreams', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'da', title: 'DA' });
-    await request(handle.app).post('/workstreams').send({ id: 'db', title: 'DB' });
+    await api(handle).post('/workstreams').send({ id: 'da', title: 'DA' });
+    await api(handle).post('/workstreams').send({ id: 'db', title: 'DB' });
     const now = new Date().toISOString();
     await eventStore.appendEvent('da', {
       ts: now,
@@ -764,7 +786,7 @@ describe('HTTP server', () => {
       payload: { reason: 'need API key' },
     });
 
-    const r = await request(handle.app).get('/digest');
+    const r = await api(handle).get('/digest');
     expect(r.status).toBe(200);
     expect(r.body.totals.shipped).toBe(1);
     expect(r.body.totals.blocked).toBe(1);
@@ -777,7 +799,7 @@ describe('HTTP server', () => {
   });
 
   it('GET /digest?since=<future> returns zero totals', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'dq', title: 'DQ' });
+    await api(handle).post('/workstreams').send({ id: 'dq', title: 'DQ' });
     await eventStore.appendEvent('dq', {
       ts: '2020-01-01T00:00:00Z',
       workstream_id: 'dq',
@@ -787,28 +809,28 @@ describe('HTTP server', () => {
       payload: { considered: ['x'], choice: 'x', rationale: 'r', confidence: 0.5 },
     });
     const future = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-    const r = await request(handle.app).get(`/digest?since=${encodeURIComponent(future)}`);
+    const r = await api(handle).get(`/digest?since=${encodeURIComponent(future)}`);
     expect(r.status).toBe(200);
     expect(r.body.totals.shipped).toBe(0);
     expect(r.body.totals.active).toBe(0);
   });
 
   it('GET /digest?since=<garbage> → 400', async () => {
-    const r = await request(handle.app).get('/digest?since=not-a-date');
+    const r = await api(handle).get('/digest?since=not-a-date');
     expect(r.status).toBe(400);
   });
 
   // ---- Handbook + skill broadcast --------------------------------------
 
   it('GET /handbook empty body when no handbook yet', async () => {
-    const r = await request(handle.app).get('/handbook');
+    const r = await api(handle).get('/handbook');
     expect(r.status).toBe(200);
     expect(r.headers['content-type']).toContain('text/markdown');
     expect(r.text).toBe('');
   });
 
   it('POST /handbook/skills appends a section visible via GET /handbook', async () => {
-    const r = await request(handle.app)
+    const r = await api(handle)
       .post('/handbook/skills')
       .send({
         title: 'Pattern X',
@@ -818,7 +840,7 @@ describe('HTTP server', () => {
     expect(r.status).toBe(201);
     expect(r.body.title).toBe('Pattern X');
 
-    const get = await request(handle.app).get('/handbook');
+    const get = await api(handle).get('/handbook');
     expect(get.status).toBe(200);
     expect(get.text).toContain('# Team handbook');
     expect(get.text).toContain('## Pattern X');
@@ -827,12 +849,12 @@ describe('HTTP server', () => {
   });
 
   it('POST /handbook/skills validates body', async () => {
-    const r = await request(handle.app).post('/handbook/skills').send({ title: 'no body' });
+    const r = await api(handle).post('/handbook/skills').send({ title: 'no body' });
     expect(r.status).toBe(400);
   });
 
   it('full skill-proposal-then-promote flow: handbook updated + skill_promoted event', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'sk', title: 'SK' });
+    await api(handle).post('/workstreams').send({ id: 'sk', title: 'SK' });
     // Seed a proposal directly via the store (mimicking what propose_skill MCP does).
     const proposal = skillProposalsStore.propose({
       workstream_id: 'sk',
@@ -842,32 +864,32 @@ describe('HTTP server', () => {
     });
     expect(proposal.id).toMatch(/^prop_/);
 
-    const list = await request(handle.app).get('/skills/proposed');
+    const list = await api(handle).get('/skills/proposed');
     expect(list.status).toBe(200);
     expect(list.body).toHaveLength(1);
     expect(list.body[0].id).toBe(proposal.id);
 
-    const promote = await request(handle.app).post(`/skills/proposed/${proposal.id}/promote`);
+    const promote = await api(handle).post(`/skills/proposed/${proposal.id}/promote`);
     expect(promote.status).toBe(200);
     expect(promote.body.status).toBe('promoted');
 
-    const handbook = await request(handle.app).get('/handbook');
+    const handbook = await api(handle).get('/handbook');
     expect(handbook.text).toContain('## Migrate via dual-read');
     expect(handbook.text).toContain('do X then Y');
     expect(handbook.text).toContain('workstream sk / decision dec_sk');
 
-    const events = await request(handle.app).get('/workstreams/sk/events');
+    const events = await api(handle).get('/workstreams/sk/events');
     const promoted = (
       events.body as Array<{ type: string; payload?: Record<string, unknown> }>
     ).filter((e) => e.type === 'skill_promoted');
     expect(promoted).toHaveLength(1);
     expect(promoted[0]!.payload?.['proposal_id']).toBe(proposal.id);
 
-    const after = await request(handle.app).get('/skills/proposed');
+    const after = await api(handle).get('/skills/proposed');
     expect(after.body).toHaveLength(0);
 
     // re-promote → 409
-    const again = await request(handle.app).post(`/skills/proposed/${proposal.id}/promote`);
+    const again = await api(handle).post(`/skills/proposed/${proposal.id}/promote`);
     expect(again.status).toBe(409);
   });
 
@@ -877,15 +899,15 @@ describe('HTTP server', () => {
       title: 'X',
       body: 'Y',
     });
-    const r = await request(handle.app).post(`/skills/proposed/${proposal.id}/dismiss`);
+    const r = await api(handle).post(`/skills/proposed/${proposal.id}/dismiss`);
     expect(r.status).toBe(200);
     expect(r.body.status).toBe('dismissed');
-    const list = await request(handle.app).get('/skills/proposed');
+    const list = await api(handle).get('/skills/proposed');
     expect(list.body.find((p: { id: string }) => p.id === proposal.id)).toBeUndefined();
   });
 
   it('POST /skills/proposed/:id/promote → 404 for unknown id', async () => {
-    const r = await request(handle.app).post('/skills/proposed/prop_nope/promote');
+    const r = await api(handle).post('/skills/proposed/prop_nope/promote');
     expect(r.status).toBe(404);
   });
 
@@ -893,7 +915,8 @@ describe('HTTP server', () => {
     const exportImpl = vi
       .fn()
       .mockResolvedValue({ path: '/fake/team-brain/.agents/skills/x/SKILL.md' });
-    const h2 = buildHttpServer({
+    const h2 = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory-tb1')),
       registry,
@@ -908,13 +931,13 @@ describe('HTTP server', () => {
       exportSkillToTeamBrainImpl: exportImpl,
     } as Parameters<typeof buildHttpServer>[0]);
     try {
-      await request(h2.app).post('/workstreams').send({ id: 'sk-tb', title: 'SK TB' });
+      await api(h2).post('/workstreams').send({ id: 'sk-tb', title: 'SK TB' });
       const proposal = skillProposalsStore.propose({
         workstream_id: 'sk-tb',
         title: 'Team Brain Pattern',
         body: 'do X then Y',
       });
-      const promote = await request(h2.app).post(`/skills/proposed/${proposal.id}/promote`);
+      const promote = await api(h2).post(`/skills/proposed/${proposal.id}/promote`);
       expect(promote.status).toBe(200);
       expect(exportImpl).toHaveBeenCalledWith(
         '/fake/team-brain',
@@ -923,7 +946,7 @@ describe('HTTP server', () => {
       );
       expect(promote.body.team_brain_path).toBe('/fake/team-brain/.agents/skills/x/SKILL.md');
 
-      const events = await request(h2.app).get('/workstreams/sk-tb/events');
+      const events = await api(h2).get('/workstreams/sk-tb/events');
       const promoted = (
         events.body as Array<{ type: string; payload?: Record<string, unknown> }>
       ).find((e) => e.type === 'skill_promoted');
@@ -937,7 +960,8 @@ describe('HTTP server', () => {
 
   it('promote succeeds even when the team-brain export throws (best-effort)', async () => {
     const exportImpl = vi.fn().mockRejectedValue(new Error('disk full'));
-    const h2 = buildHttpServer({
+    const h2 = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory-tb2')),
       registry,
@@ -957,12 +981,12 @@ describe('HTTP server', () => {
         title: 'Flaky Export',
         body: 'body',
       });
-      const promote = await request(h2.app).post(`/skills/proposed/${proposal.id}/promote`);
+      const promote = await api(h2).post(`/skills/proposed/${proposal.id}/promote`);
       expect(promote.status).toBe(200);
       expect(promote.body.status).toBe('promoted');
       expect(promote.body.team_brain_path).toBeUndefined();
 
-      const handbook = await request(h2.app).get('/handbook');
+      const handbook = await api(h2).get('/handbook');
       expect(handbook.text).toContain('## Flaky Export');
     } finally {
       await h2.close();
@@ -975,7 +999,7 @@ describe('HTTP server', () => {
       title: 'No Team Brain',
       body: 'body',
     });
-    const promote = await request(handle.app).post(`/skills/proposed/${proposal.id}/promote`);
+    const promote = await api(handle).post(`/skills/proposed/${proposal.id}/promote`);
     expect(promote.status).toBe(200);
     expect(promote.body.team_brain_path).toBeUndefined();
   });
@@ -983,7 +1007,7 @@ describe('HTTP server', () => {
   // ---- Reports + presets + scheduler ------------------------------------
 
   it('GET /report-presets returns the built-in audience presets', async () => {
-    const r = await request(handle.app).get('/report-presets');
+    const r = await api(handle).get('/report-presets');
     expect(r.status).toBe(200);
     expect(Array.isArray(r.body)).toBe(true);
     expect(r.body.length).toBeGreaterThanOrEqual(4);
@@ -993,8 +1017,8 @@ describe('HTTP server', () => {
   });
 
   it('POST /reports/generate (claude provider, mocked) persists a draft when save=false', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'r1', title: 'R1' });
-    const r = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'r1', title: 'R1' });
+    const r = await api(handle)
       .post('/reports/generate')
       .send({
         workstream_ids: ['r1'],
@@ -1011,8 +1035,8 @@ describe('HTTP server', () => {
   });
 
   it('POST /reports/generate with save=true persists status=saved + saved_at', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'r2', title: 'R2' });
-    const r = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'r2', title: 'R2' });
+    const r = await api(handle)
       .post('/reports/generate')
       .send({
         workstream_ids: ['r2'],
@@ -1027,8 +1051,8 @@ describe('HTTP server', () => {
   });
 
   it('POST /reports/generate with audience_freetext overrides the preset prompt', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'r3', title: 'R3' });
-    const r = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'r3', title: 'R3' });
+    const r = await api(handle)
       .post('/reports/generate')
       .send({
         workstream_ids: ['r3'],
@@ -1042,31 +1066,32 @@ describe('HTTP server', () => {
   });
 
   it('POST /reports/generate with bad provider → 400', async () => {
-    const r = await request(handle.app)
+    const r = await api(handle)
       .post('/reports/generate')
       .send({ workstream_ids: ['r4'], audience_preset: 'executive', provider: 'bogus' });
     expect(r.status).toBe(400);
   });
 
   it('POST /reports/generate with unknown audience_preset → 400', async () => {
-    const r = await request(handle.app)
+    const r = await api(handle)
       .post('/reports/generate')
       .send({ workstream_ids: ['r5'], audience_preset: 'nope', provider: 'claude' });
     expect(r.status).toBe(400);
   });
 
   it('POST /reports/generate without preset and without freetext → 400', async () => {
-    const r = await request(handle.app)
+    const r = await api(handle)
       .post('/reports/generate')
       .send({ workstream_ids: ['r6'], provider: 'claude' });
     expect(r.status).toBe(400);
   });
 
   it('POST /reports/generate maps LLMUnreachableError → 503', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'r7', title: 'R7' });
+    await api(handle).post('/workstreams').send({ id: 'r7', title: 'R7' });
     // Rebuild the server with a provider that throws Unreachable.
     await handle.close();
-    handle = buildHttpServer({
+    handle = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory')),
       registry,
@@ -1082,7 +1107,7 @@ describe('HTTP server', () => {
         },
       }),
     });
-    const r = await request(handle.app)
+    const r = await api(handle)
       .post('/reports/generate')
       .send({
         workstream_ids: ['r7'],
@@ -1094,9 +1119,10 @@ describe('HTTP server', () => {
   });
 
   it('POST /reports/generate maps upstream 4xx (e.g. model not found) → 422', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'r404', title: 'R404' });
+    await api(handle).post('/workstreams').send({ id: 'r404', title: 'R404' });
     await handle.close();
-    handle = buildHttpServer({
+    handle = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory')),
       registry,
@@ -1112,7 +1138,7 @@ describe('HTTP server', () => {
         },
       }),
     });
-    const r = await request(handle.app)
+    const r = await api(handle)
       .post('/reports/generate')
       .send({
         workstream_ids: ['r404'],
@@ -1127,9 +1153,10 @@ describe('HTTP server', () => {
   });
 
   it('POST /reports/generate maps upstream 5xx → 502', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'r502', title: 'R502' });
+    await api(handle).post('/workstreams').send({ id: 'r502', title: 'R502' });
     await handle.close();
-    handle = buildHttpServer({
+    handle = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory')),
       registry,
@@ -1145,7 +1172,7 @@ describe('HTTP server', () => {
         },
       }),
     });
-    const r = await request(handle.app)
+    const r = await api(handle)
       .post('/reports/generate')
       .send({
         workstream_ids: ['r502'],
@@ -1158,11 +1185,11 @@ describe('HTTP server', () => {
   });
 
   it('GET /reports lists draft + saved by default; ?status=archived hides them', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'rl', title: 'RL' });
-    await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'rl', title: 'RL' });
+    await api(handle)
       .post('/reports/generate')
       .send({ workstream_ids: ['rl'], audience_preset: 'executive', provider: 'claude' });
-    await request(handle.app)
+    await api(handle)
       .post('/reports/generate')
       .send({
         workstream_ids: ['rl'],
@@ -1170,26 +1197,26 @@ describe('HTTP server', () => {
         provider: 'claude',
         save: true,
       });
-    const list = await request(handle.app).get('/reports');
+    const list = await api(handle).get('/reports');
     expect(list.status).toBe(200);
     expect(list.body).toHaveLength(2);
-    const onlySaved = await request(handle.app).get('/reports?status=saved');
+    const onlySaved = await api(handle).get('/reports?status=saved');
     expect(onlySaved.body).toHaveLength(1);
     expect(onlySaved.body[0].status).toBe('saved');
   });
 
   it('GET /reports/:id returns the report; PATCH updates fields; DELETE archives', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'rd', title: 'RD' });
-    const gen = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'rd', title: 'RD' });
+    const gen = await api(handle)
       .post('/reports/generate')
       .send({ workstream_ids: ['rd'], audience_preset: 'executive', provider: 'claude' });
     const id = gen.body.id as string;
 
-    const got = await request(handle.app).get(`/reports/${id}`);
+    const got = await api(handle).get(`/reports/${id}`);
     expect(got.status).toBe(200);
     expect(got.body.id).toBe(id);
 
-    const patched = await request(handle.app)
+    const patched = await api(handle)
       .patch(`/reports/${id}`)
       .send({ title: 'Renamed', status: 'saved' });
     expect(patched.status).toBe(200);
@@ -1197,30 +1224,30 @@ describe('HTTP server', () => {
     expect(patched.body.status).toBe('saved');
     expect(patched.body.saved_at).not.toBeNull();
 
-    const del = await request(handle.app).delete(`/reports/${id}`);
+    const del = await api(handle).delete(`/reports/${id}`);
     expect(del.status).toBe(200);
     expect(del.body.status).toBe('archived');
 
-    const after = await request(handle.app).get('/reports');
+    const after = await api(handle).get('/reports');
     expect(after.body.find((r: { id: string }) => r.id === id)).toBeUndefined();
   });
 
   it('GET /reports/:id → 404 for unknown id', async () => {
-    const r = await request(handle.app).get('/reports/rep_nope');
+    const r = await api(handle).get('/reports/rep_nope');
     expect(r.status).toBe(404);
   });
 
   it('PATCH /reports/:id with bad status → 400', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'rp', title: 'RP' });
-    const gen = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'rp', title: 'RP' });
+    const gen = await api(handle)
       .post('/reports/generate')
       .send({ workstream_ids: ['rp'], audience_preset: 'executive', provider: 'claude' });
-    const r = await request(handle.app).patch(`/reports/${gen.body.id}`).send({ status: 'bogus' });
+    const r = await api(handle).patch(`/reports/${gen.body.id}`).send({ status: 'bogus' });
     expect(r.status).toBe(400);
   });
 
   it('GET /scheduler/jobs returns weekly + monthly entries', async () => {
-    const r = await request(handle.app).get('/scheduler/jobs');
+    const r = await api(handle).get('/scheduler/jobs');
     expect(r.status).toBe(200);
     expect(Array.isArray(r.body)).toBe(true);
     const ids = (r.body as Array<{ id: string }>).map((j) => j.id).sort();
@@ -1228,7 +1255,7 @@ describe('HTTP server', () => {
   });
 
   it('PATCH /scheduler/jobs/:id enables job and reschedules next_fire_at', async () => {
-    const r = await request(handle.app)
+    const r = await api(handle)
       .patch('/scheduler/jobs/weekly_report')
       .send({ enabled: true, cron: '0 9 * * 1' });
     expect(r.status).toBe(200);
@@ -1238,16 +1265,14 @@ describe('HTTP server', () => {
   });
 
   it('PATCH /scheduler/jobs/:id with bad cron → 400', async () => {
-    const r = await request(handle.app)
+    const r = await api(handle)
       .patch('/scheduler/jobs/weekly_report')
       .send({ cron: 'definitely-not-cron' });
     expect(r.status).toBe(400);
   });
 
   it('PATCH /scheduler/jobs/:id with unknown id → 404', async () => {
-    const r = await request(handle.app)
-      .patch('/scheduler/jobs/does_not_exist')
-      .send({ enabled: true });
+    const r = await api(handle).patch('/scheduler/jobs/does_not_exist').send({ enabled: true });
     expect(r.status).toBe(404);
   });
 
@@ -1262,7 +1287,7 @@ describe('HTTP server', () => {
     delete process.env['ANTHROPIC_API_KEY'];
     delete process.env['DISPATCH_LINEAR_API_KEY'];
     try {
-      const r = await request(handle.app).get('/settings');
+      const r = await api(handle).get('/settings');
       expect(r.status).toBe(200);
       expect(r.body).toMatchObject({
         headlineProvider: 'ollama',
@@ -1283,13 +1308,13 @@ describe('HTTP server', () => {
     const priorL = process.env['DISPATCH_LINEAR_API_KEY'];
     delete process.env['DISPATCH_LINEAR_API_KEY'];
     try {
-      const r = await request(handle.app).patch('/settings').send({ linearApiKey: 'lin_api_xxx' });
+      const r = await api(handle).patch('/settings').send({ linearApiKey: 'lin_api_xxx' });
       expect(r.status).toBe(200);
       expect(r.body.linearApiKeyConfigured).toBe(true);
       expect(r.body.linearApiKey).toBeUndefined();
       expect(settings.getResolvedLinearApiKey()).toBe('lin_api_xxx');
 
-      const cleared = await request(handle.app).patch('/settings').send({ linearApiKey: '' });
+      const cleared = await api(handle).patch('/settings').send({ linearApiKey: '' });
       expect(cleared.status).toBe(200);
       expect(cleared.body.linearApiKeyConfigured).toBe(false);
       expect(settings.getResolvedLinearApiKey()).toBeUndefined();
@@ -1299,7 +1324,7 @@ describe('HTTP server', () => {
   });
 
   it('PATCH /settings persists provider+model+ollamaUrl and redacts key', async () => {
-    const r = await request(handle.app).patch('/settings').send({
+    const r = await api(handle).patch('/settings').send({
       headlineProvider: 'claude',
       headlineModel: 'claude-haiku-4-5-20251001',
       ollamaUrl: 'http://localhost:9999',
@@ -1316,7 +1341,7 @@ describe('HTTP server', () => {
     expect(r.body.anthropicApiKey).toBeUndefined();
 
     // GET sees the same redacted shape.
-    const get = await request(handle.app).get('/settings');
+    const get = await api(handle).get('/settings');
     expect(get.body.anthropicApiKeyConfigured).toBe(true);
     expect(get.body.anthropicApiKey).toBeUndefined();
 
@@ -1325,7 +1350,7 @@ describe('HTTP server', () => {
   });
 
   it('PATCH /settings rejects bad provider with 400', async () => {
-    const r = await request(handle.app).patch('/settings').send({ headlineProvider: 'gpt-99' });
+    const r = await api(handle).patch('/settings').send({ headlineProvider: 'gpt-99' });
     expect(r.status).toBe(400);
     expect(r.body.error).toMatch(/headlineProvider/);
   });
@@ -1333,18 +1358,18 @@ describe('HTTP server', () => {
   // ---- Tracker links (v1.2) -----------------------------------------------
 
   it('GET /workstreams/:id/link returns null when no link exists', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'wl1', title: 'WL1' });
-    const r = await request(handle.app).get('/workstreams/wl1/link');
+    await api(handle).post('/workstreams').send({ id: 'wl1', title: 'WL1' });
+    const r = await api(handle).get('/workstreams/wl1/link');
     expect(r.status).toBe(200);
     expect(r.body).toBeNull();
   });
 
   it('PUT /workstreams/:id/link without a Linear key → 503', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'wl2', title: 'WL2' });
+    await api(handle).post('/workstreams').send({ id: 'wl2', title: 'WL2' });
     const prior = process.env['DISPATCH_LINEAR_API_KEY'];
     delete process.env['DISPATCH_LINEAR_API_KEY'];
     try {
-      const r = await request(handle.app)
+      const r = await api(handle)
         .put('/workstreams/wl2/link')
         .send({ tracker_kind: 'linear', issue_identifier: 'ENG-1' });
       expect(r.status).toBe(503);
@@ -1355,10 +1380,10 @@ describe('HTTP server', () => {
   });
 
   it('PUT /workstreams/:id/link persists, GET returns it, GET /links lists it', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'wl3', title: 'WL3' });
-    await request(handle.app).patch('/settings').send({ linearApiKey: 'lin_test' });
+    await api(handle).post('/workstreams').send({ id: 'wl3', title: 'WL3' });
+    await api(handle).patch('/settings').send({ linearApiKey: 'lin_test' });
 
-    const put = await request(handle.app)
+    const put = await api(handle)
       .put('/workstreams/wl3/link')
       .send({ tracker_kind: 'linear', issue_identifier: 'ENG-7' });
     expect(put.status).toBe(200);
@@ -1367,11 +1392,11 @@ describe('HTTP server', () => {
     expect(put.body.issue_id).toBe('lin_ENG-7');
     expect(put.body.last_seen_state).toBe('In Progress');
 
-    const got = await request(handle.app).get('/workstreams/wl3/link');
+    const got = await api(handle).get('/workstreams/wl3/link');
     expect(got.status).toBe(200);
     expect(got.body.issue_identifier).toBe('ENG-7');
 
-    const list = await request(handle.app).get('/links');
+    const list = await api(handle).get('/links');
     expect(list.status).toBe(200);
     expect(Array.isArray(list.body)).toBe(true);
     expect(
@@ -1380,9 +1405,9 @@ describe('HTTP server', () => {
   });
 
   it('PUT /workstreams/:id/link with unknown identifier → 400', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'wl4', title: 'WL4' });
-    await request(handle.app).patch('/settings').send({ linearApiKey: 'lin_test' });
-    const r = await request(handle.app)
+    await api(handle).post('/workstreams').send({ id: 'wl4', title: 'WL4' });
+    await api(handle).patch('/settings').send({ linearApiKey: 'lin_test' });
+    const r = await api(handle)
       .put('/workstreams/wl4/link')
       .send({ tracker_kind: 'linear', issue_identifier: 'ENG-404' });
     expect(r.status).toBe(400);
@@ -1390,25 +1415,25 @@ describe('HTTP server', () => {
   });
 
   it('DELETE /workstreams/:id/link is idempotent (200 even with no prior link)', async () => {
-    await request(handle.app).post('/workstreams').send({ id: 'wl5', title: 'WL5' });
-    const r1 = await request(handle.app).delete('/workstreams/wl5/link');
+    await api(handle).post('/workstreams').send({ id: 'wl5', title: 'WL5' });
+    const r1 = await api(handle).delete('/workstreams/wl5/link');
     expect(r1.status).toBe(200);
     // Link, then delete, then delete again — all 200.
-    await request(handle.app).patch('/settings').send({ linearApiKey: 'lin_test' });
-    await request(handle.app)
+    await api(handle).patch('/settings').send({ linearApiKey: 'lin_test' });
+    await api(handle)
       .put('/workstreams/wl5/link')
       .send({ tracker_kind: 'linear', issue_identifier: 'ENG-7' });
-    const r2 = await request(handle.app).delete('/workstreams/wl5/link');
+    const r2 = await api(handle).delete('/workstreams/wl5/link');
     expect(r2.status).toBe(200);
-    const r3 = await request(handle.app).delete('/workstreams/wl5/link');
+    const r3 = await api(handle).delete('/workstreams/wl5/link');
     expect(r3.status).toBe(200);
 
-    const got = await request(handle.app).get('/workstreams/wl5/link');
+    const got = await api(handle).get('/workstreams/wl5/link');
     expect(got.body).toBeNull();
   });
 
   it('PUT /workstreams/:id/link on unknown workstream → 404', async () => {
-    const r = await request(handle.app)
+    const r = await api(handle)
       .put('/workstreams/no-such/link')
       .send({ tracker_kind: 'linear', issue_identifier: 'ENG-1' });
     expect(r.status).toBe(404);
@@ -1417,7 +1442,7 @@ describe('HTTP server', () => {
   // ---- v1.4.11 /trackers/issues ------------------------------------------
 
   it('POST /trackers/issues 404 when no tracker is wired', async () => {
-    const r = await request(handle.app).post('/trackers/issues').send({ title: 'New thing' });
+    const r = await api(handle).post('/trackers/issues').send({ title: 'New thing' });
     expect(r.status).toBe(404);
     expect(r.body.error).toBe('tracker not enabled');
   });
@@ -1440,7 +1465,8 @@ describe('HTTP server', () => {
         return { id: 'i_1', identifier: 'NEW-1', url: 'https://x/1' };
       },
     };
-    const h2 = buildHttpServer({
+    const h2 = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory2')),
       registry,
@@ -1454,7 +1480,7 @@ describe('HTTP server', () => {
       tracker,
     } as Parameters<typeof buildHttpServer>[0]);
     try {
-      const r = await request(h2.app)
+      const r = await api(h2)
         .post('/trackers/issues')
         .send({ title: 'New thing', description: 'body', priority: 2 });
       expect(r.status).toBe(201);
@@ -1481,7 +1507,8 @@ describe('HTTP server', () => {
         return { id: 'x', identifier: 'X-1', url: null };
       },
     };
-    const h2 = buildHttpServer({
+    const h2 = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory3')),
       registry,
@@ -1495,7 +1522,7 @@ describe('HTTP server', () => {
       tracker,
     } as Parameters<typeof buildHttpServer>[0]);
     try {
-      const r = await request(h2.app).post('/trackers/issues').send({});
+      const r = await api(h2).post('/trackers/issues').send({});
       expect(r.status).toBe(400);
     } finally {
       await h2.close();
@@ -1515,7 +1542,8 @@ describe('HTTP server', () => {
         return new Map<string, string>();
       },
     };
-    const h2 = buildHttpServer({
+    const h2 = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory4')),
       registry,
@@ -1529,7 +1557,7 @@ describe('HTTP server', () => {
       tracker,
     } as Parameters<typeof buildHttpServer>[0]);
     try {
-      const r = await request(h2.app).post('/trackers/issues').send({ title: 'Hi' });
+      const r = await api(h2).post('/trackers/issues').send({ title: 'Hi' });
       expect(r.status).toBe(501);
       expect(r.body.kind).toBe('read-only');
     } finally {
@@ -1540,7 +1568,7 @@ describe('HTTP server', () => {
   // ---- v1.4.17 /trackers/transition --------------------------------------
 
   it('POST /trackers/transition 404 when no tracker is wired', async () => {
-    const r = await request(handle.app)
+    const r = await api(handle)
       .post('/trackers/transition')
       .send({ workstream_id: 'ws_1', state: 'Done' });
     expect(r.status).toBe(404);
@@ -1569,14 +1597,15 @@ describe('HTTP server', () => {
         return { id: 'c1' };
       },
     };
-    await request(handle.app).post('/workstreams').send({ id: 'ws_tx', title: 'X' });
+    await api(handle).post('/workstreams').send({ id: 'ws_tx', title: 'X' });
     workstreamLinks.link({
       workstreamId: 'ws_tx',
       trackerKind: 'linear',
       issueId: 'iss_99',
       issueIdentifier: 'ENG-99',
     });
-    const h2 = buildHttpServer({
+    const h2 = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory_tx')),
       registry,
@@ -1590,7 +1619,7 @@ describe('HTTP server', () => {
       tracker,
     } as Parameters<typeof buildHttpServer>[0]);
     try {
-      const r = await request(h2.app)
+      const r = await api(h2)
         .post('/trackers/transition')
         .send({ workstream_id: 'ws_tx', state: 'Done', comment: 'Shipped via PR #42' });
       expect(r.status).toBe(200);
@@ -1618,14 +1647,15 @@ describe('HTTP server', () => {
         return false;
       },
     };
-    await request(handle.app).post('/workstreams').send({ id: 'ws_tx2', title: 'X' });
+    await api(handle).post('/workstreams').send({ id: 'ws_tx2', title: 'X' });
     workstreamLinks.link({
       workstreamId: 'ws_tx2',
       trackerKind: 'linear',
       issueId: 'iss_99',
       issueIdentifier: 'ENG-99',
     });
-    const h2 = buildHttpServer({
+    const h2 = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory_tx2')),
       registry,
@@ -1639,7 +1669,7 @@ describe('HTTP server', () => {
       tracker,
     } as Parameters<typeof buildHttpServer>[0]);
     try {
-      const r = await request(h2.app)
+      const r = await api(h2)
         .post('/trackers/transition')
         .send({ workstream_id: 'ws_tx2', state: 'Bogus' });
       expect(r.status).toBe(422);
@@ -1665,7 +1695,8 @@ describe('HTTP server', () => {
         return true;
       },
     };
-    const h2 = buildHttpServer({
+    const h2 = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory_tx3')),
       registry,
@@ -1679,7 +1710,7 @@ describe('HTTP server', () => {
       tracker,
     } as Parameters<typeof buildHttpServer>[0]);
     try {
-      const r = await request(h2.app)
+      const r = await api(h2)
         .post('/trackers/transition')
         .send({ workstream_id: 'never-linked', state: 'Done' });
       expect(r.status).toBe(404);
@@ -1707,7 +1738,8 @@ describe('HTTP server', () => {
         return { id: 'i', identifier: 'M-1', url: null };
       },
     };
-    const h2 = buildHttpServer({
+    const h2 = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory_rl')),
       registry,
@@ -1724,21 +1756,17 @@ describe('HTTP server', () => {
     } as Parameters<typeof buildHttpServer>[0]);
     try {
       // First two land.
-      expect((await request(h2.app).post('/trackers/issues').send({ title: 'a' })).status).toBe(
-        201,
-      );
-      expect((await request(h2.app).post('/trackers/issues').send({ title: 'b' })).status).toBe(
-        201,
-      );
+      expect((await api(h2).post('/trackers/issues').send({ title: 'a' })).status).toBe(201);
+      expect((await api(h2).post('/trackers/issues').send({ title: 'b' })).status).toBe(201);
       // Third trips the limit.
-      const r3 = await request(h2.app).post('/trackers/issues').send({ title: 'c' });
+      const r3 = await api(h2).post('/trackers/issues').send({ title: 'c' });
       expect(r3.status).toBe(429);
       expect(r3.body.code).toBe('file_ticket_rate_limited');
       expect(r3.body.limit).toBe(2);
       expect(r3.body.retry_after_ms).toBeGreaterThan(0);
       // Wind clock past the window — the first two evict, third now lands.
       now += 60 * 60 * 1000 + 1;
-      const r4 = await request(h2.app).post('/trackers/issues').send({ title: 'd' });
+      const r4 = await api(h2).post('/trackers/issues').send({ title: 'd' });
       expect(r4.status).toBe(201);
     } finally {
       await h2.close();
@@ -1761,7 +1789,8 @@ describe('HTTP server', () => {
         throw new Error('linear down');
       },
     };
-    const h2 = buildHttpServer({
+    const h2 = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory_rl_fail')),
       registry,
@@ -1780,7 +1809,7 @@ describe('HTTP server', () => {
       // a slot, so a subsequent (still-failing) call still gets through to
       // tracker rather than hitting 429.
       for (let i = 0; i < 5; i++) {
-        const r = await request(h2.app)
+        const r = await api(h2)
           .post('/trackers/issues')
           .send({ title: `t${i}` });
         expect(r.status).toBe(500);
@@ -1806,7 +1835,8 @@ describe('HTTP server', () => {
         return { id: 'i', identifier: 'M-1', url: null };
       },
     };
-    const h2 = buildHttpServer({
+    const h2 = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore: new MemoryStore(join(dir, 'memory_no_rl')),
       registry,
@@ -1823,7 +1853,7 @@ describe('HTTP server', () => {
     try {
       // 50 calls, all 201.
       for (let i = 0; i < 50; i++) {
-        const r = await request(h2.app)
+        const r = await api(h2)
           .post('/trackers/issues')
           .send({ title: `t${i}` });
         expect(r.status).toBe(201);
@@ -1834,12 +1864,12 @@ describe('HTTP server', () => {
   });
 
   it('PATCH /settings with empty anthropicApiKey clears the stored value', async () => {
-    await request(handle.app).patch('/settings').send({ anthropicApiKey: 'sk-ant-test' });
+    await api(handle).patch('/settings').send({ anthropicApiKey: 'sk-ant-test' });
     expect(settings.getResolvedAnthropicApiKey()).toBe('sk-ant-test');
     const prior = process.env['ANTHROPIC_API_KEY'];
     delete process.env['ANTHROPIC_API_KEY'];
     try {
-      const cleared = await request(handle.app).patch('/settings').send({ anthropicApiKey: '' });
+      const cleared = await api(handle).patch('/settings').send({ anthropicApiKey: '' });
       expect(cleared.status).toBe(200);
       expect(cleared.body.anthropicApiKeyConfigured).toBe(false);
       expect(settings.getResolvedAnthropicApiKey()).toBeUndefined();
@@ -1897,7 +1927,8 @@ describe('HTTP server admin endpoints (v1.4.6 Diagnostics)', () => {
     restartCalls = 0;
     restartedNames = ['headliner', 'subgoal_synth', 'linear_sync'];
 
-    handle = buildHttpServer({
+    handle = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore,
       registry,
@@ -1942,7 +1973,7 @@ describe('HTTP server admin endpoints (v1.4.6 Diagnostics)', () => {
 
   it('POST /admin/llm/kill returns null when nothing is listening', async () => {
     pidsToReturn = [];
-    const r = await request(handle.app).post('/admin/llm/kill');
+    const r = await api(handle).post('/admin/llm/kill');
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ killed: null, escalated: false });
     // The configured base URL is the SettingsStore default = port 8080.
@@ -1953,33 +1984,33 @@ describe('HTTP server admin endpoints (v1.4.6 Diagnostics)', () => {
   it('POST /admin/llm/kill kills the listener PID and surfaces escalation flag', async () => {
     pidsToReturn = [4242];
     escalateNext = true;
-    const r = await request(handle.app).post('/admin/llm/kill');
+    const r = await api(handle).post('/admin/llm/kill');
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ killed: 4242, escalated: true });
     expect(killCalls).toEqual([4242]);
   });
 
   it('POST /admin/llm/kill resolves a custom URL from settings', async () => {
-    await request(handle.app).patch('/settings').send({ ollamaUrl: 'http://localhost:11434/v1' });
+    await api(handle).patch('/settings').send({ ollamaUrl: 'http://localhost:11434/v1' });
     pidsToReturn = [];
-    await request(handle.app).post('/admin/llm/kill');
+    await api(handle).post('/admin/llm/kill');
     expect(pidLookups).toEqual([11434]);
   });
 
   it('POST /admin/llm/restart 400s with no_start_command when unset', async () => {
-    const r = await request(handle.app).post('/admin/llm/restart');
+    const r = await api(handle).post('/admin/llm/restart');
     expect(r.status).toBe(400);
     expect(r.body.code).toBe('no_start_command');
     expect(spawnCalls).toEqual([]);
   });
 
   it('POST /admin/llm/restart kills + spawns when configured', async () => {
-    await request(handle.app)
+    await api(handle)
       .patch('/settings')
       .send({ localLLMStartCommand: 'mlx_lm.server --port 8080' });
     pidsToReturn = [4242];
 
-    const r = await request(handle.app).post('/admin/llm/restart');
+    const r = await api(handle).post('/admin/llm/restart');
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ killed_pid: 4242, started: true });
     expect(killCalls).toEqual([4242]);
@@ -1987,12 +2018,12 @@ describe('HTTP server admin endpoints (v1.4.6 Diagnostics)', () => {
   });
 
   it('POST /admin/llm/restart returns killed_pid:null when nothing was running', async () => {
-    await request(handle.app)
+    await api(handle)
       .patch('/settings')
       .send({ localLLMStartCommand: 'mlx_lm.server --port 8080' });
     pidsToReturn = [];
 
-    const r = await request(handle.app).post('/admin/llm/restart');
+    const r = await api(handle).post('/admin/llm/restart');
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ killed_pid: null, started: true });
     expect(killCalls).toEqual([]);
@@ -2000,17 +2031,17 @@ describe('HTTP server admin endpoints (v1.4.6 Diagnostics)', () => {
   });
 
   it('POST /admin/llm/restart 500s when spawn fails', async () => {
-    await request(handle.app).patch('/settings').send({ localLLMStartCommand: 'bogus-bin' });
+    await api(handle).patch('/settings').send({ localLLMStartCommand: 'bogus-bin' });
     spawnNext = { ok: false, error: 'ENOENT' };
 
-    const r = await request(handle.app).post('/admin/llm/restart');
+    const r = await api(handle).post('/admin/llm/restart');
     expect(r.status).toBe(500);
     expect(r.body.started).toBe(false);
     expect(r.body.error).toContain('ENOENT');
   });
 
   it('POST /admin/restart invokes the restarter and returns the list', async () => {
-    const r = await request(handle.app).post('/admin/restart');
+    const r = await api(handle).post('/admin/restart');
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ restarted: ['headliner', 'subgoal_synth', 'linear_sync'] });
     expect(restartCalls).toBe(1);
@@ -2018,7 +2049,8 @@ describe('HTTP server admin endpoints (v1.4.6 Diagnostics)', () => {
 
   it('POST /admin/restart 500s when the restarter throws', async () => {
     await handle.close();
-    handle = buildHttpServer({
+    handle = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore,
       registry,
@@ -2033,14 +2065,15 @@ describe('HTTP server admin endpoints (v1.4.6 Diagnostics)', () => {
         throw new Error('boom');
       },
     });
-    const r = await request(handle.app).post('/admin/restart');
+    const r = await api(handle).post('/admin/restart');
     expect(r.status).toBe(500);
     expect(r.body.error).toBe('boom');
   });
 
   it('POST /admin/restart 404s when no tickerRestarter is wired', async () => {
     await handle.close();
-    handle = buildHttpServer({
+    handle = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore,
       registry,
@@ -2052,22 +2085,22 @@ describe('HTTP server admin endpoints (v1.4.6 Diagnostics)', () => {
       settings,
       workstreamLinks,
     });
-    const r = await request(handle.app).post('/admin/restart');
+    const r = await api(handle).post('/admin/restart');
     expect(r.status).toBe(404);
   });
 
   it('GET /settings exposes localLLMStartCommand', async () => {
-    await request(handle.app)
+    await api(handle)
       .patch('/settings')
       .send({ localLLMStartCommand: 'mlx_lm.server --port 8080' });
-    const r = await request(handle.app).get('/settings');
+    const r = await api(handle).get('/settings');
     expect(r.body.localLLMStartCommand).toBe('mlx_lm.server --port 8080');
   });
 
   // ---- v1.4.13 /admin/llm/pull-model -------------------------------------
 
   it('POST /admin/llm/pull-model 400 when model is missing', async () => {
-    const r = await request(handle.app).post('/admin/llm/pull-model').send({});
+    const r = await api(handle).post('/admin/llm/pull-model').send({});
     expect(r.status).toBe(400);
     expect(r.body.error).toContain('model is required');
   });
@@ -2075,7 +2108,8 @@ describe('HTTP server admin endpoints (v1.4.6 Diagnostics)', () => {
   it('POST /admin/llm/pull-model forwards to pullOllamaModel and returns its result', async () => {
     await handle.close();
     let capturedModel = '';
-    handle = buildHttpServer({
+    handle = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore,
       registry,
@@ -2093,7 +2127,7 @@ describe('HTTP server admin endpoints (v1.4.6 Diagnostics)', () => {
         },
       },
     });
-    const r = await request(handle.app).post('/admin/llm/pull-model').send({ model: 'qwen3:8b' });
+    const r = await api(handle).post('/admin/llm/pull-model').send({ model: 'qwen3:8b' });
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ ok: true, exit_code: 0, output: 'success\n' });
     expect(capturedModel).toBe('qwen3:8b');
@@ -2101,7 +2135,8 @@ describe('HTTP server admin endpoints (v1.4.6 Diagnostics)', () => {
 
   it('POST /admin/llm/pull-model returns 200 with ok:false on a clean non-zero exit', async () => {
     await handle.close();
-    handle = buildHttpServer({
+    handle = await start({
+      authToken: TOKEN,
       eventStore,
       memoryStore,
       registry,
@@ -2120,7 +2155,7 @@ describe('HTTP server admin endpoints (v1.4.6 Diagnostics)', () => {
         }),
       },
     });
-    const r = await request(handle.app).post('/admin/llm/pull-model').send({ model: 'qwen3:8b' });
+    const r = await api(handle).post('/admin/llm/pull-model').send({ model: 'qwen3:8b' });
     expect(r.status).toBe(200);
     expect(r.body.ok).toBe(false);
     expect(r.body.output).toContain('model not found');

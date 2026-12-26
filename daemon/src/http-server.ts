@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { createServer, type Server as HttpServer, type IncomingMessage } from 'node:http';
+import {
+  createServer,
+  type Server as HttpServer,
+  type IncomingMessage,
+  STATUS_CODES,
+} from 'node:http';
+import { BIND_ADDRESS, refuseRequest } from './auth.js';
 import express, { type Express, type Request, type Response } from 'express';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
@@ -51,6 +57,8 @@ import type { ActiveTmuxSession } from './agent-runner.js';
 import { sanitizeKey } from './workspaces.js';
 
 interface BuildOptions {
+  /** Every route but `GET /health` requires it as a bearer token. */
+  authToken: string;
   eventStore: EventStore;
   memoryStore: MemoryStore;
   registry: WorkstreamRegistry;
@@ -258,7 +266,19 @@ export function buildHttpServer(opts: BuildOptions): HttpServerHandle {
   const fileTicketClock = opts.fileTicketClock ?? Date.now;
   const fileTicketTimestamps: number[] = [];
   const FILE_TICKET_WINDOW_MS = 60 * 60 * 1000;
+  const { authToken } = opts;
+  if (!authToken) throw new Error('buildHttpServer: authToken is required');
   const app = express();
+  // Ahead of the body parser, so a refused caller's body is never read.
+  app.use((req, res, next) => {
+    const isHealth = req.path === '/health' && (req.method === 'GET' || req.method === 'HEAD');
+    const refusal = refuseRequest(req.headers, authToken, { tokenRequired: !isHealth });
+    if (refusal) {
+      res.status(refusal.status).json({ error: refusal.error });
+      return;
+    }
+    next();
+  });
   app.use(express.json({ limit: '1mb' }));
 
   /**
@@ -1689,6 +1709,15 @@ export function buildHttpServer(opts: BuildOptions): HttpServerHandle {
   const wss = new WebSocketServer({ noServer: true });
 
   httpServer.on('upgrade', (req: IncomingMessage, socket, head) => {
+    // Before the workstream lookup, so a refused caller cannot probe which ids exist.
+    const refusal = refuseRequest(req.headers, authToken, { tokenRequired: true });
+    if (refusal) {
+      socket.write(
+        `HTTP/1.1 ${refusal.status} ${STATUS_CODES[refusal.status]}\r\nContent-Length: 0\r\n\r\n`,
+      );
+      socket.destroy();
+      return;
+    }
     const url = req.url ?? '';
     const m = /^\/workstreams\/([^/]+)\/events\/stream(?:\?(.*))?$/.exec(url);
     if (!m) {
@@ -1717,7 +1746,7 @@ export function buildHttpServer(opts: BuildOptions): HttpServerHandle {
       new Promise<number>((resolve, reject) => {
         const onError = (e: Error): void => reject(e);
         httpServer.once('error', onError);
-        httpServer.listen(port, () => {
+        httpServer.listen(port, BIND_ADDRESS, () => {
           httpServer.off('error', onError);
           const addr = httpServer.address();
           if (addr && typeof addr === 'object') resolve(addr.port);

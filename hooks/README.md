@@ -38,7 +38,7 @@ The hooks read these env vars at runtime — set them in your shell **before** l
 | `DISPATCH_WORKSTREAM` | `default` | Which workstream this session belongs to. **Always set this.** |
 | `DISPATCH_SESSION_ID` | _(absent)_ | Optional explicit session id. |
 | `DISPATCH_PORT` | `9876` | Daemon HTTP port. |
-| `DISPATCH_HOST` | `127.0.0.1` | Daemon HTTP host. Useful only if you bind to a non-localhost interface (v1.5). |
+| `DISPATCH_HOME` | `~/.claude/dispatch` | State folder. The hooks send the daemon's token from `<folder>/token`. |
 
 ### Pointing at a non-default port
 
@@ -187,14 +187,15 @@ With the daemon running:
 ```sh
 echo '{"cwd":"/tmp"}' | DISPATCH_WORKSTREAM=demo DISPATCH_SESSION_ID=sess-1 \
   hooks/session-start.sh
-curl -s "http://127.0.0.1:9876/workstreams/demo/events" | jq .
+dcurl() { printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.claude/dispatch/token)" | curl --noproxy '*' -K - "$@"; }
+dcurl -s "http://127.0.0.1:9876/workstreams/demo/events" | jq .
 ```
 
 For the v0.5 drain:
 
 ```sh
 # enqueue a nudge against a registered workstream
-curl -s -X POST localhost:9876/interventions \
+dcurl -s -X POST 127.0.0.1:9876/interventions \
   -H 'content-type: application/json' \
   -d '{"workstream_id":"demo","kind":"nudge","payload":{"message":"check offline case"}}'
 
@@ -202,7 +203,7 @@ curl -s -X POST localhost:9876/interventions \
 DISPATCH_WORKSTREAM=demo sh hooks/user-prompt-submit.sh < /dev/null | jq .
 
 # pending is now empty (acked)
-curl -s localhost:9876/workstreams/demo/interventions/pending
+dcurl -s 127.0.0.1:9876/workstreams/demo/interventions/pending
 ```
 
 ## Uninstall
