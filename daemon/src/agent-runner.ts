@@ -290,6 +290,10 @@ export class AgentRunner {
       };
     }
     const eventStore = this.eventStore;
+    // Mark the event log before the pane starts: the Stop hook can fire while
+    // tmux is still creating the session, and an event appended before this
+    // offset is never seen by the tail.
+    const { nextOffset: startOffset } = await eventStore.readEvents(opts.workstreamId);
     const command = opts.command ?? DEFAULT_TMUX_COMMAND;
     const tmuxSession = `dispatch-${sanitizeTmuxToken(opts.workstreamId)}-${sessionId}`;
     // A tmux server keeps the environment it was started with, so the state
@@ -343,11 +347,6 @@ export class AgentRunner {
       attach_command: `tmux attach -t ${tmuxSession}`,
       started_at: new Date().toISOString(),
     });
-
-    // Only watch events appended from here on — an older session_end for a
-    // reused workstream (impossible session_id collision aside) must never
-    // match.
-    const { nextOffset: startOffset } = await eventStore.readEvents(opts.workstreamId);
 
     const result = await new Promise<AgentRunResult>((resolveP) => {
       let resolved = false;
