@@ -1,4 +1,4 @@
-import { mkdir, open, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, stat } from 'node:fs/promises';
 import { createReadStream, watch as fsWatch, type FSWatcher } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
@@ -156,6 +156,73 @@ export class EventStore {
       stream.on('error', (e) => reject(e));
     });
     return { events, nextOffset: endOffset };
+  }
+
+  /** Current end offset of every workstream's file, keyed by workstream id. */
+  async endOffsets(): Promise<Map<string, number>> {
+    const offsets = new Map<string, number>();
+    for (const id of await this.workstreamIds()) {
+      const st = await stat(this.pathFor(id)).catch(() => null);
+      if (st) offsets.set(id, st.size);
+    }
+    return offsets;
+  }
+
+  /**
+   * Tail every workstream's file through one directory watcher and one poll
+   * timer, starting at `offsets` (see `endOffsets`). A file missing from
+   * `offsets` appeared afterwards and is read from its start.
+   */
+  tailAllEvents(offsets: Map<string, number>, onEvent: (event: ManagerEvent) => void): TailHandle {
+    const inFlight = new Set<string>();
+    let stopped = false;
+
+    const drain = async (id: string): Promise<void> => {
+      if (stopped || inFlight.has(id)) return;
+      inFlight.add(id);
+      try {
+        const result = await this.readEvents(id, offsets.get(id) ?? 0);
+        offsets.set(id, result.nextOffset);
+        for (const ev of result.events) {
+          if (stopped) break;
+          onEvent(ev);
+        }
+      } catch {
+        // swallow — tail must not throw into caller
+      } finally {
+        inFlight.delete(id);
+      }
+    };
+    const drainAll = async (): Promise<void> => {
+      for (const id of await this.workstreamIds()) void drain(id);
+    };
+
+    let watcher: FSWatcher | undefined;
+    try {
+      watcher = fsWatch(this.dir, (_eventType, filename) => {
+        if (filename?.endsWith('.jsonl')) void drain(filename.slice(0, -'.jsonl'.length));
+      });
+      watcher.on('error', () => {
+        // fall through to poller
+      });
+    } catch {
+      // ignore — poller covers us
+    }
+    const pollTimer = setInterval(() => void drainAll(), 1000);
+    void drainAll();
+
+    return {
+      close: () => {
+        stopped = true;
+        clearInterval(pollTimer);
+        watcher?.close();
+      },
+    };
+  }
+
+  private async workstreamIds(): Promise<string[]> {
+    const files = await readdir(this.dir).catch(() => []);
+    return files.filter((f) => f.endsWith('.jsonl')).map((f) => f.slice(0, -'.jsonl'.length));
   }
 
   /**

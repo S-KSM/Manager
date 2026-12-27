@@ -56,13 +56,12 @@ struct ContentView: View {
             guard let action = newValue else { return }
             Task { await handleRouterAction(action) }
         }
-        // Auto-refresh the workstream list when events arrive on any
-        // stream. The home-view cards expose daemon-side projections
+        // Auto-refresh the workstream list when any workstream has a new
+        // event. The home-view cards expose daemon-side projections
         // (current_subgoal, todos, latest_activity, ...) which only
-        // refresh on a fresh `GET /workstreams`. Subscribing to each
-        // workstream's WS event stream here (and debouncing reloads)
-        // keeps the cards roughly live without polling.
-        .task(id: workstreamSubscriptionKey) {
+        // refresh on a fresh `GET /workstreams`. Following the event stream
+        // (and debouncing reloads) keeps the cards roughly live without polling.
+        .task(id: resolver.modeToken) {
             await streamWorkstreamUpdates()
         }
         .toolbar {
@@ -265,23 +264,11 @@ struct ContentView: View {
         }
     }
 
-    /// `.task(id:)` re-runs whenever this key changes, which in turn closes
-    /// out the previous subscription set. Tied to the active workstream id
-    /// list so adding/removing a workstream re-seeds subscriptions.
-    private var workstreamSubscriptionKey: [String] {
-        workstreams
-            .filter { $0.status != .retired }
-            .map(\.id)
-            .sorted()
-    }
-
-    /// Subscribe to every active workstream's WS event stream and kick a
-    /// debounced reload whenever any event arrives. Debounce is 1s so a
-    /// burst of tool_use events triggers a single re-fetch rather than one
-    /// per event.
+    /// Reload the list, debounced, when an event arrives and each time the
+    /// stream opens, which covers what was appended while it was closed.
+    /// Debounce is 1s so a burst of tool_use events triggers a single re-fetch
+    /// rather than one per event.
     private func streamWorkstreamUpdates() async {
-        let ids = workstreamSubscriptionKey
-        guard !ids.isEmpty else { return }
         let client = resolver.client
         let debouncer = ReloadDebouncer()
         // Capture a Sendable reload closure so the debouncer's task body can
@@ -294,18 +281,12 @@ struct ContentView: View {
             }
         }
 
-        await withTaskGroup(of: Void.self) { group in
-            for id in ids {
-                group.addTask {
-                    let stream = client.streamEvents(workstreamID: id)
-                    for await _ in stream {
-                        if Task.isCancelled { break }
-                        await debouncer.kick(action: triggerReload)
-                    }
-                }
-            }
-            await group.waitForAll()
-        }
+        await client.followAllEvents(
+            opened: { await debouncer.kick(action: triggerReload) },
+            received: { _ in await debouncer.kick(action: triggerReload) }
+        )
+        // This client has been swapped out; its list must not land over the new one.
+        await debouncer.cancel()
     }
 
     /// Refetch the workstream list and hand the fresh array to `apply` on the
@@ -316,7 +297,7 @@ struct ContentView: View {
         via client: DaemonClientProtocol,
         apply: @Sendable @escaping ([Workstream]) -> Void
     ) async {
-        if let fresh = try? await client.listWorkstreams() {
+        if let fresh = try? await client.listWorkstreams(), !Task.isCancelled {
             apply(fresh)
         }
     }
@@ -371,6 +352,9 @@ private actor ReloadDebouncer {
             if Task.isCancelled { return }
             await action()
         }
+    }
+    func cancel() {
+        pending?.cancel()
     }
 }
 

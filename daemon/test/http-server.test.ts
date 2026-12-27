@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import WebSocket from 'ws';
 import { EventStore } from '../src/event-store.js';
 import { HandbookStore } from '../src/handbook-store.js';
 import { buildHttpServer, type HttpServerHandle } from '../src/http-server.js';
@@ -114,6 +115,44 @@ describe('HTTP server', () => {
     workstreamLinks.close();
     registry.close();
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  // Intent: the app follows every workstream over one connection, so it gets
+  // new events only and reads history over HTTP.
+  it('/events/stream sends new events of every workstream and no history', async () => {
+    const hook = async (route: string, workstream: string) => {
+      const res = await api(handle)
+        .post(`/hooks/${route}`)
+        .send({ workstream, session: 'sess-abc', cwd: '/tmp' });
+      expect(res.status).toBe(202);
+    };
+    await hook('session-start', 'auth-hardening');
+
+    const address = handle.httpServer.address() as { port: number };
+    const ws = new WebSocket(`ws://127.0.0.1:${address.port}/events/stream`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    const received: string[] = [];
+    ws.on('message', (data) => {
+      const event = JSON.parse(String(data)) as { workstream_id: string; type: string };
+      received.push(`${event.workstream_id} ${event.type}`);
+    });
+    await new Promise((resolve, reject) => {
+      ws.once('open', resolve);
+      ws.once('error', reject);
+    });
+
+    // No pause: whatever is appended once the stream is open must arrive.
+    await hook('stop', 'auth-hardening');
+    // This workstream's file does not exist when the stream opens.
+    await hook('session-start', 'frontend-refactor');
+
+    await vi.waitFor(() => expect(received).toHaveLength(2), { timeout: 3000 });
+    expect(received.sort()).toEqual([
+      'auth-hardening session_end',
+      'frontend-refactor session_start',
+    ]);
+    ws.close();
   });
 
   it('register workstream → POST hook → events endpoint contains it', async () => {
@@ -2161,6 +2200,3 @@ describe('HTTP server admin endpoints (v1.4.6 Diagnostics)', () => {
     expect(r.body.output).toContain('model not found');
   });
 });
-
-// Suppress unused var warning when vi isn't otherwise used.
-void vi;

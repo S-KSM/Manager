@@ -64,16 +64,19 @@ final class DaemonResolver: ObservableObject {
     ///   - liveBaseURL: where the daemon lives. Defaults to `http://127.0.0.1:9876`.
     ///   - forcedMode: when set, skips probing and locks in this mode (used by
     ///     SwiftUI previews that want deterministic mock data).
+    ///   - forcedClient: replaces the client `forcedMode` would pick, so tests
+    ///     can watch what the views ask of it.
     init(liveBaseURL: URL = LiveDaemonClient.defaultBaseURL,
-                forcedMode: Mode? = nil) {
+                forcedMode: Mode? = nil,
+                forcedClient: DaemonClientProtocol? = nil) {
         self.liveBaseURL = liveBaseURL
         self.forcedMode = forcedMode
         if let forcedMode {
             self.mode = forcedMode
             self.modeReason = .forced
-            self.client = (forcedMode == .live)
+            self.client = forcedClient ?? ((forcedMode == .live)
                 ? LiveDaemonClient(baseURL: liveBaseURL)
-                : MockDaemonClient()
+                : MockDaemonClient())
         }
     }
 

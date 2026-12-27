@@ -83,9 +83,12 @@ function status(
 const bearer = () => ({ authorization: `Bearer ${token}` });
 
 /** 101 when the upgrade is accepted, otherwise the refusing status. */
-function upgrade(headers: Record<string, string>): Promise<number> {
+function upgrade(
+  headers: Record<string, string>,
+  path = '/workstreams/demo/events/stream',
+): Promise<number> {
   return new Promise((resolveStatus, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/workstreams/demo/events/stream`, { headers });
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers });
     ws.on('open', () => {
       ws.close();
       resolveStatus(101);
@@ -129,11 +132,14 @@ describe('daemon reachability', () => {
     );
   });
 
-  it('holds the event stream to the same rules', async () => {
-    expect(await upgrade({})).toBe(401);
-    expect(await upgrade({ ...bearer(), origin: 'https://evil.example' })).toBe(403);
-    expect(await upgrade({ ...bearer(), host: 'evil.example' })).toBe(403);
-    expect(await upgrade(bearer())).toBe(101);
+  it.each([
+    '/workstreams/demo/events/stream',
+    '/events/stream',
+  ])('holds the event stream %s to the same rules', async (path) => {
+    expect(await upgrade({}, path)).toBe(401);
+    expect(await upgrade({ ...bearer(), origin: 'https://evil.example' }, path)).toBe(403);
+    expect(await upgrade({ ...bearer(), host: 'evil.example' }, path)).toBe(403);
+    expect(await upgrade(bearer(), path)).toBe(101);
   });
 });
 

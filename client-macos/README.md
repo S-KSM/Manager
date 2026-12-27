@@ -43,24 +43,22 @@ xcodebuild -project Dispatch.xcodeproj \
 
 ## Live updates
 
-As of v0.5.1, both the home-view ticker and the agent-detail timeline
-subscribe to the daemon's WebSocket event stream
-(`WS /workstreams/{id}/events/stream`) in addition to their initial
-historical fetch:
+The app holds a steady number of WebSocket connections however many
+workstreams exist:
 
-- `LiveTickerView` — seeds from `GET /workstreams/{id}/events` once per
-  workstream, then opens one WS subscription per workstream and merges new
-  events into a 50-entry ring buffer (newest first).
+- The workstream list and `LiveTickerView` each follow `WS /events/stream`,
+  which carries new events of every workstream and no history. The list
+  reloads (debounced) on each event. The ticker opens the stream, then seeds a
+  50-entry buffer (newest first) from `GET /workstreams/{id}/events` per
+  workstream, then merges what the stream delivers.
 - `AgentDetailView` — `reload()` does the historical events + memory fetch,
-  then a single WS subscription appends new events into the timeline as the
-  agent emits them. `.task(id: workstream.id)` cancels the prior stream
+  then a single `WS /workstreams/{id}/events/stream` subscription appends new
+  events into the timeline. `.task(id: workstream.id)` cancels the prior stream
   cleanly when the user navigates between workstreams.
 
-**Reconnect on transport failure is intentionally a v1 deliverable.** If
-the WS stream finishes (daemon restart, network hiccup, etc.) the
-corresponding feeder task ends and that surface stops receiving new events
-until the view is re-mounted. For v0.5.1 a Cmd-R back to Home and re-open
-of the agent is the workaround.
+The list and ticker reopen a dropped `/events/stream` after two seconds and
+read again, which covers the gap. The agent detail page does not reconnect: go
+back to Home and re-open the agent.
 
 `MockDaemonClient.streamEvents` returns a short, finite stream (~8 entries,
 400 ms apart) so previews and offline launches exercise the merge code
