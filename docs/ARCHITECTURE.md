@@ -133,7 +133,8 @@ Every HTTP request and WebSocket upgrade is checked before it is handled (`daemo
 | `GET` | `/workstreams/:id/memory` | Raw Markdown body (`text/markdown`). |
 | `GET` | `/workstreams/:id/events` | Array of Event JSON objects. Optional `?since=<byteOffset>`. |
 | `GET` | `/workstreams/:id/decisions/:decisionId` | Full event envelope of the named `decision` event (`ts`, `workstream_id`, `session_id`, `parent_id`, `payload`). 404 if workstream or decision unknown. |
-| `WS`  | `/workstreams/:id/events/stream` | Live event stream. Optional `?since=<byteOffset>` to resume. |
+| `WS`  | `/workstreams/:id/events/stream` | Live event stream of one workstream. Sends its history first; optional `?since=<byteOffset>` to resume. |
+| `WS`  | `/events/stream` | New events of every workstream, one JSON Event per message, and no history. An event appended after the upgrade completes is sent; read history over HTTP after connecting. |
 | `POST` | `/hooks/<event>` | Hook intake; `<event>` ∈ {session-start, stop, pre-tool-use, post-tool-use, user-prompt-submit}. |
 | `POST` | `/interventions` | Body `{workstream_id, kind, payload}`. Persists into the per-workstream queue. Returns 201 with the persisted Intervention. (Accepts legacy `workstreamId` for one release.) |
 | `GET` | `/workstreams/:id/interventions/pending` | Pending interventions (not yet delivered to the agent). |

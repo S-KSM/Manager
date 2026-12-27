@@ -1719,6 +1719,23 @@ export function buildHttpServer(opts: BuildOptions): HttpServerHandle {
       return;
     }
     const url = req.url ?? '';
+    if (/^\/events\/stream(?:\?|$)/.test(url)) {
+      // A reset while the offsets are read would otherwise go unhandled.
+      socket.on('error', () => socket.destroy());
+      // Offsets come before the upgrade, so a client that sees the stream open
+      // receives everything appended from then on.
+      void eventStore.endOffsets().then((offsets) => {
+        if (socket.destroyed) return;
+        wss.handleUpgrade(req, socket, head, (ws: WebSocket) => {
+          const tail = eventStore.tailAllEvents(offsets, (ev) => {
+            if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(ev));
+          });
+          ws.on('close', () => tail.close());
+          ws.on('error', () => tail.close());
+        });
+      });
+      return;
+    }
     const m = /^\/workstreams\/([^/]+)\/events\/stream(?:\?(.*))?$/.exec(url);
     if (!m) {
       socket.destroy();

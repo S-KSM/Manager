@@ -12,7 +12,7 @@ private extension String {
 ///  - SwiftUI previews,
 ///  - the app at launch when the live daemon is unreachable,
 ///  - unit tests that don't want to spin up a daemon.
-final class MockDaemonClient: DaemonClientProtocol, @unchecked Sendable {
+class MockDaemonClient: DaemonClientProtocol, @unchecked Sendable {
     private let eventsByWorkstream: [String: [Event]]
     private let memoryByWorkstream: [String: String]
     private let simulatedLatency: Duration
@@ -926,6 +926,12 @@ final class MockDaemonClient: DaemonClientProtocol, @unchecked Sendable {
         - Land the open decisions on \(workstreamTitles.first ?? "the active workstream").
         - Begin scoping the next cross-team migration.
         """
+    }
+
+    /// Demo data never changes, so this stays open and silent; finishing would
+    /// make followers reconnect forever.
+    func openAllEvents() async -> AsyncStream<Event>? {
+        AsyncStream { _ in }
     }
 
     func streamEvents(workstreamID: String) -> AsyncStream<Event> {

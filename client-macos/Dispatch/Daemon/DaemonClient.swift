@@ -12,6 +12,10 @@ protocol DaemonClientProtocol: Sendable {
     func getMemory(workstreamID: String) async throws -> String
     func getEvents(workstreamID: String) async throws -> [Event]
     func streamEvents(workstreamID: String) -> AsyncStream<Event>
+    /// New events of every workstream over one connection, without history.
+    /// Returns once the connection is open, so nothing appended after that is
+    /// missed; nil when it could not be opened.
+    func openAllEvents() async -> AsyncStream<Event>?
     /// Submit a human-issued intervention (nudge / redirect / rollback) to
     /// the daemon's per-workstream queue. The returned `Intervention` is the
     /// persisted record (with `id` and `created_at` filled by the daemon).
@@ -361,6 +365,28 @@ private struct DaemonErrorBody: Decodable {
     let error: String?
 }
 
+extension DaemonClientProtocol {
+    /// Follows every workstream's new events until the task is cancelled,
+    /// reopening a dropped connection after `retryDelay`. `opened` runs on each
+    /// connection before its first event, which is where a caller reads what
+    /// the gap may have held.
+    @MainActor
+    func followAllEvents(retryDelay: Duration = .seconds(2),
+                         opened: () async -> Void,
+                         received: (Event) async -> Void) async {
+        while !Task.isCancelled {
+            if let events = await openAllEvents() {
+                await opened()
+                for await event in events {
+                    if Task.isCancelled { return }
+                    await received(event)
+                }
+            }
+            try? await Task.sleep(for: retryDelay)
+        }
+    }
+}
+
 /// HTTP + WebSocket client for the local daemon.
 ///
 /// API contract (docs/ARCHITECTURE.md):
@@ -379,6 +405,7 @@ private struct DaemonErrorBody: Decodable {
 ///   POST   /skills/proposed/{id}/dismiss    (v1)
 ///   GET    /health                          (200 OK)
 ///   WS     /workstreams/{id}/events/stream
+///   WS     /events/stream                    (new events of every workstream)
 ///
 /// Everything but `/health` carries the daemon's token.
 final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
@@ -788,17 +815,42 @@ final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
         )
     }
 
+    func openAllEvents() async -> AsyncStream<Event>? {
+        guard let task = webSocket(path: "/events/stream") else { return nil }
+        let events = stream(of: task)
+        // The pong is the first sign that the service accepted the upgrade.
+        // Finishing a stream twice is harmless, unlike resuming a continuation,
+        // and URLSession can call this handler more than once.
+        let (answered, answer) = AsyncStream<Bool>.makeStream()
+        task.sendPing { error in
+            answer.yield(error == nil)
+            answer.finish()
+        }
+        var isOpen = false
+        for await ok in answered { isOpen = ok }
+        // Also reached when the caller is cancelled mid-handshake, where the
+        // socket would otherwise stay open with nobody reading it.
+        if !isOpen { task.cancel(with: .goingAway, reason: nil) }
+        return isOpen ? events : nil
+    }
+
     func streamEvents(workstreamID: String) -> AsyncStream<Event> {
+        guard let task = webSocket(path: "/workstreams/\(workstreamID)/events/stream") else {
+            return AsyncStream { $0.finish() }
+        }
+        return stream(of: task)
+    }
+
+    private func webSocket(path: String) -> URLSessionWebSocketTask? {
         // Build a ws:// URL alongside the http base.
         var components = URLComponents(url: baseURL,
                                        resolvingAgainstBaseURL: false) ?? URLComponents()
         components.scheme = (baseURL.scheme == "https") ? "wss" : "ws"
-        components.path = "/workstreams/\(workstreamID)/events/stream"
-        guard let wsURL = components.url else {
-            return AsyncStream { $0.finish() }
-        }
+        components.path = path
+        return components.url.map { session.webSocketTask(with: authorized($0)) }
+    }
 
-        let task = session.webSocketTask(with: authorized(wsURL))
+    private func stream(of task: URLSessionWebSocketTask) -> AsyncStream<Event> {
         let decoder = self.decoder
 
         return AsyncStream { continuation in
