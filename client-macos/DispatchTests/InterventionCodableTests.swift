@@ -1,6 +1,8 @@
 import XCTest
 @testable import DispatchApp
 
+/// Intent: interventions keep the wire shape in docs/ARCHITECTURE.md >
+/// "Intervention", which the daemon owns.
 final class InterventionCodableTests: XCTestCase {
 
     func testNudgeDecodesFromArchitectureSchema() throws {
@@ -111,14 +113,15 @@ final class InterventionCodableTests: XCTestCase {
         XCTAssertEqual(again.kind, .rollback)
     }
 
-    func testInterventionKindDecodesAllThreeValues() throws {
-        let decoder = JSONDecoder()
-        for raw in ["nudge", "redirect", "rollback", "approval_required"] {
-            let data = Data("\"\(raw)\"".utf8)
-            let kind = try decoder.decode(InterventionKind.self, from: data)
-            XCTAssertEqual(kind.rawValue, raw)
-        }
-        XCTAssertEqual(InterventionKind.allCases.count, 4)
+    /// Intent: the app knows every kind the daemon queues (`InterventionKind` in
+    /// daemon/src/intervention-queue.ts). One unknown kind would fail the decode
+    /// of a workstream's whole pending list.
+    func testInterventionKindDecodesEveryDaemonKind() throws {
+        let wire = #"["nudge", "redirect", "rollback", "approval_required", "question_required"]"#
+        let kinds = try JSONDecoder().decode([InterventionKind].self, from: Data(wire.utf8))
+
+        XCTAssertEqual(kinds, [.nudge, .redirect, .rollback, .approvalRequired, .questionRequired])
+        XCTAssertEqual(Set(InterventionKind.allCases), Set(kinds))
     }
 
     func testRedirectPayloadOmitsRollbackField() throws {
