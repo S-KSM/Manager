@@ -4,6 +4,23 @@ Versions are anchored on the macOS app's `CFBundleShortVersionString` (the Info.
 
 ---
 
+## v1.4.22 — 2026-12-26 — chore: update the libraries bundled in the app
+
+Version 1.4.21 bundled five libraries with 17 high or critical advisories between them. In 1.4.21 none of those can be reached from another computer, so this update is routine. If you run 1.4.20 or earlier, update now: those versions can be controlled from the network.
+
+### What's new
+
+- The five libraries move to fixed releases: `@modelcontextprotocol/sdk` 1.32.3, `fast-uri` 3.1.9, `js-yaml` 4.3.3, `proxy-addr` 2.0.8 and `zod` 4.6.7. `npm audit` now reports no known vulnerabilities in the daemon.
+- With the `claude-code-tmux` runtime, Dispatch no longer misses an agent's completion that arrives while its tmux pane is still starting.
+
+### After updating
+
+- Open the app once, so it restarts the background service with the new version.
+- If you use the hooks or MCP server from a source checkout, update it, then run `npm install` and `npm run build` in `daemon/`.
+- Running the daemon's tests from source now needs Node 22.12 or later.
+
+---
+
 ## v1.4.21 — 2026-12-26 — fix: security, the daemon is no longer reachable from the network
 
 Every earlier version's daemon listened on all network interfaces and accepted control requests with no sign-in, so anyone on the same network could run programs on your Mac. Update as soon as you can.
