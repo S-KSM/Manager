@@ -41,6 +41,11 @@ xcodebuild -project Dispatch.xcodeproj \
            test
 ```
 
+`LiveDaemonTests` runs the daemon embedded in the built app, on a free port with
+a temporary home folder. Run `bin/package.sh` once first: it fills `vendor/` with
+the embedded Node and native modules built for it. Without those modules the
+test fails and prints a `NODE_MODULE_VERSION` error.
+
 ## Live updates
 
 The app holds a steady number of WebSocket connections however many
