@@ -15,6 +15,8 @@ git clone git@github.com:S-KSM/Manager.git ~/Code/Manager
 bash ~/Code/Manager/bin/install.sh
 ```
 
+Building the Mac app needs an Apple Silicon Mac and full Xcode. On an Intel Mac, or with only the command-line tools, add `--skip-app` to install everything else.
+
 The installer wires Claude Code lifecycle hooks into `~/.claude/settings.json`, registers the MCP server, builds the daemon, and loads it as a launchd agent. Full Quickstart lives in [`README.md`](../README.md). To dry-run prereqs without changing anything: `bash bin/install.sh --check-only`.
 
 ## 1. Verify the daemon is up

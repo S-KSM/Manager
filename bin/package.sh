@@ -34,38 +34,9 @@ mkdir -p "$DIST_DIR"
 echo "==> Bundling daemon"
 (cd "$DAEMON_DIR" && npm install --silent && npm run --silent bundle)
 
-# 1b. Vendor a Node arm64 binary into vendor/node/ (idempotent — skips if
-#     the right version is already present). Embedding Node into the .app
-#     means the user doesn't need it on PATH.
-echo "==> Fetching vendored Node"
-"$REPO_ROOT/bin/fetch-node.sh"
-
-# 1c. Rebuild native deps against the vendored Node's ABI in a side
-#     workspace, then graft the rebuilt better-sqlite3 + bindings into
-#     daemon/node_modules so the .app picks them up. We cannot just `npm
-#     rebuild` in daemon/ — that would break the dev's local daemon if
-#     they're on a different Node version (e.g. system Node 24 vs
-#     vendored Node 22). The side workspace keeps the two ABIs separate.
-echo "==> Rebuilding native deps for vendored Node ABI"
-SIDE_DEPS="$REPO_ROOT/vendor/daemon-deps"
-rm -rf "$SIDE_DEPS"
-mkdir -p "$SIDE_DEPS"
-cp "$DAEMON_DIR/package.json" "$DAEMON_DIR/package-lock.json" "$SIDE_DEPS/"
-PATH="$REPO_ROOT/vendor/node/bin:$PATH" \
-  npm --prefix "$SIDE_DEPS" install --omit=dev --no-audit --no-fund --silent
-
-# Verify the rebuild produced an arm64 binary that matches our Node ABI.
-SIDE_SQLITE="$SIDE_DEPS/node_modules/better-sqlite3/build/Release/better_sqlite3.node"
-if [ ! -f "$SIDE_SQLITE" ]; then
-  echo "package.sh: rebuild did not produce $SIDE_SQLITE" >&2
-  exit 1
-fi
-SIDE_ARCH="$(file "$SIDE_SQLITE" | grep -oE 'arm64|x86_64' | head -n1)"
-if [ "$SIDE_ARCH" != "arm64" ]; then
-  echo "package.sh: rebuilt better-sqlite3 is $SIDE_ARCH, expected arm64" >&2
-  exit 1
-fi
-echo "package.sh: rebuilt better-sqlite3 OK"
+# 1b. Vendor Node arm64 into vendor/node/ and build the native deps against
+#     it. Embedding Node into the .app means the user doesn't need it on PATH.
+"$REPO_ROOT/bin/build-native-deps.sh"
 
 # Verify better-sqlite3 native binary is arm64 — embed-daemon.sh checks
 # again at Xcode build time but failing here is faster + cleaner.

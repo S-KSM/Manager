@@ -32,6 +32,8 @@ The .app ships its own daemon at `Dispatch.app/Contents/Resources/daemon/bundle.
 
 ### Path B — Source build (devs / Intel users)
 
+You need Node.js 22 or newer, `jq` and the Xcode command-line tools. Building the Mac app also needs an Apple Silicon Mac and full Xcode; the installer checks first and prints the fix. It downloads the Node.js that the app bundles. On an Intel Mac, or without full Xcode, run `install.sh --skip-app` to install the daemon, hooks and MCP server without the app.
+
 ```sh
 # 1. Clone + install (idempotent; asks before each step)
 git clone git@github.com:S-KSM/Manager.git ~/Code/Manager

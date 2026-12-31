@@ -20,8 +20,8 @@ DOCS_SRC="${REPO_ROOT}/docs"
 NODE_VENDOR="${REPO_ROOT}/vendor/node"
 
 # Prefer the side-rebuilt deps (compiled against the vendored Node ABI)
-# when present — package.sh populates vendor/daemon-deps/. Falls back to
-# daemon/node_modules/ for plain xcodebuild Debug runs where the dev's
+# when present — build-native-deps.sh populates vendor/daemon-deps/. Falls
+# back to daemon/node_modules/ for plain xcodebuild Debug runs where the dev's
 # local Node ABI happens to match the vendored one.
 SIDE_DEPS="${REPO_ROOT}/vendor/daemon-deps/node_modules"
 if [ -d "$SIDE_DEPS/better-sqlite3" ]; then
@@ -104,7 +104,7 @@ done
 # 4. Vendored Node arm64 — the user shouldn't have to install Node. The
 #    launchd plist invokes this binary directly instead of `/usr/bin/env
 #    node`, so the daemon comes up cleanly even on a bare macOS install.
-#    fetch-node.sh populates vendor/node/ at package time.
+#    fetch-node.sh populates vendor/node/ before package.sh or install.sh builds.
 if [ ! -x "$NODE_VENDOR/bin/node" ]; then
   echo "embed-daemon: $NODE_VENDOR/bin/node missing — run bin/fetch-node.sh" >&2
   exit 1

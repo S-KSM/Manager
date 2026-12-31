@@ -1,13 +1,15 @@
 #!/bin/sh
 # Download a vendored Node arm64 binary into vendor/node/. Idempotent — does
-# nothing if the right version is already present. Called by package.sh
-# before the Xcode build so embed-daemon.sh can copy it into the .app.
+# nothing if the right version is already present. Called by
+# build-native-deps.sh before the Xcode build so embed-daemon.sh can copy it
+# into the .app.
 #
 # Why bundle Node: the user shouldn't need to `brew install node`. This is
 # the difference between "drag to Applications, double-click, it works" and
 # "drag, double-click, broken, debug PATH issues."
 #
-# arm64-only on purpose; package.sh refuses to build on Intel.
+# arm64-only on purpose; package.sh and install.sh refuse to build the app on
+# Intel.
 set -eu
 
 NODE_VERSION="22.24.0"
@@ -37,7 +39,7 @@ fi
 
 rm -rf "$VENDOR_DIR"
 mkdir -p "$VENDOR_DIR"
-# Keep bin/ + lib/node_modules/npm so package.sh can `npm rebuild` native
+# Keep bin/ + lib/node_modules/npm so build-native-deps.sh can build native
 # deps against this exact Node ABI. The .app bundle only ships bin/node;
 # npm lives in vendor/ for build-time only (not in the .app).
 cp -R "$EXTRACTED/bin" "$VENDOR_DIR/bin"
