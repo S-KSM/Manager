@@ -29,6 +29,9 @@ struct DispatchApp: App {
                     // probing /health, so a freshly-installed .app comes up
                     // live on first launch instead of falling back to mock.
                     await LaunchdInstaller.ensureInstalled()
+                    // Tests bring their own clients; the service installed on
+                    // this Mac, and its data, are not theirs to read.
+                    if LaunchdInstaller.isHostingTests { return }
                     await resolver.resolve()
                 }
                 .onOpenURL { url in
