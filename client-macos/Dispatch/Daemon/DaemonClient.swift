@@ -542,7 +542,7 @@ final class LiveDaemonClient: DaemonClientProtocol, @unchecked Sendable {
     // MARK: - v1: lifecycle
 
     func createWorkstream(id: String, title: String) async throws -> Workstream {
-        let body = CreateWorkstreamBody(workstreamID: id, title: title)
+        let body = CreateWorkstreamBody(id: id, title: title)
         return try await sendJSON(method: "POST", path: "workstreams", body: body)
     }
 
@@ -1004,15 +1004,11 @@ private struct InterventionRequestBody: Encodable {
     }
 }
 
-/// Wire shape for `POST /workstreams`.
+/// Wire shape for `POST /workstreams`. The daemon takes the id as `id` here,
+/// although every record it returns calls it `workstream_id`.
 private struct CreateWorkstreamBody: Encodable {
-    let workstreamID: String
+    let id: String
     let title: String
-
-    enum CodingKeys: String, CodingKey {
-        case workstreamID = "workstream_id"
-        case title
-    }
 }
 
 /// Wire shape for `PATCH /workstreams/:id`. Both fields optional — only the
