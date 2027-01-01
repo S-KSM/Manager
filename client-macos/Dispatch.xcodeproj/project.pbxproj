@@ -55,6 +55,7 @@
 		A10000000000000000000F03 /* FleetIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000F13 /* FleetIntegrationTests.swift */; };
 		A10000000000000000000F04 /* LiveStreamTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000F14 /* LiveStreamTests.swift */; };
 		A10000000000000000000F05 /* LiveDaemonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000F15 /* LiveDaemonTests.swift */; };
+		A10000000000000000000F06 /* LaunchdInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000F16 /* LaunchdInstallerTests.swift */; };
 		A100000000000000000006A7 /* LinkLinearSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000006B7 /* LinkLinearSheet.swift */; };
 		A100000000000000000006A8 /* DispatchURLParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000006B8 /* DispatchURLParser.swift */; };
 		A100000000000000000006A9 /* URLRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000006B9 /* URLRouter.swift */; };
@@ -124,6 +125,7 @@
 		A10000000000000000000F13 /* FleetIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FleetIntegrationTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000F14 /* LiveStreamTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveStreamTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000F15 /* LiveDaemonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveDaemonTests.swift; sourceTree = "<group>"; };
+		A10000000000000000000F16 /* LaunchdInstallerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchdInstallerTests.swift; sourceTree = "<group>"; };
 		A100000000000000000006B7 /* LinkLinearSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkLinearSheet.swift; sourceTree = "<group>"; };
 		A100000000000000000006B8 /* DispatchURLParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DispatchURLParser.swift; sourceTree = "<group>"; };
 		A100000000000000000006B9 /* URLRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = URLRouter.swift; sourceTree = "<group>"; };
@@ -193,6 +195,7 @@
 				A10000000000000000000F13 /* FleetIntegrationTests.swift */,
 				A10000000000000000000F14 /* LiveStreamTests.swift */,
 				A10000000000000000000F15 /* LiveDaemonTests.swift */,
+				A10000000000000000000F16 /* LaunchdInstallerTests.swift */,
 				A100000000000000000006BA /* DispatchURLParserTests.swift */,
 				A100000000000000000006BB /* DaemonResolverTests.swift */,
 				A1000000000000000000ABB2 /* LLMErrorViewTests.swift */,
@@ -483,6 +486,7 @@
 				A10000000000000000000F03 /* FleetIntegrationTests.swift in Sources */,
 				A10000000000000000000F04 /* LiveStreamTests.swift in Sources */,
 				A10000000000000000000F05 /* LiveDaemonTests.swift in Sources */,
+				A10000000000000000000F06 /* LaunchdInstallerTests.swift in Sources */,
 				A100000000000000000006AA /* DispatchURLParserTests.swift in Sources */,
 				A100000000000000000006AB /* DaemonResolverTests.swift in Sources */,
 				A1000000000000000000ABA2 /* LLMErrorViewTests.swift in Sources */,

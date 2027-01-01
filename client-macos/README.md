@@ -41,6 +41,10 @@ xcodebuild -project Dispatch.xcodeproj \
            test
 ```
 
+The tests run inside the app, so this opens Dispatch. While it hosts them the app
+skips its usual startup: it does not install its embedded daemon over the one on
+your Mac, and does not connect to that one.
+
 `LiveDaemonTests` runs the daemon embedded in the built app, on a free port with
 a temporary home folder. Run `bin/package.sh` once first: it fills `vendor/` with
 the embedded Node and native modules built for it. Without those modules the

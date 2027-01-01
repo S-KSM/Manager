@@ -13,7 +13,7 @@ import OSLog
 /// who only want the .app — drag to Applications, launch, done.
 @MainActor
 enum LaunchdInstaller {
-    private static let label = "com.dispatch.daemon"
+    nonisolated private static let label = "com.dispatch.daemon"
     private static let logger = Logger(subsystem: "com.dispatch.app", category: "LaunchdInstaller")
 
     /// True if this build embeds a daemon under `Contents/Resources/daemon/`.
@@ -33,6 +33,15 @@ enum LaunchdInstaller {
         Bundle.main.bundleURL.path.hasPrefix("/Volumes/")
     }
 
+    /// True when XCTest opened this app to run the tests inside it. XCTest sets
+    /// the variable before the app starts; its value may be empty.
+    nonisolated static var isHostingTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    /// Runs `launchctl` with the given arguments; true when it exits 0.
+    typealias Launchctl = (_ args: [String]) async -> Bool
+
     /// User-readable reason the auto-install was skipped, if any. nil when
     /// `ensureInstalled()` would proceed. Surfaced by the WelcomeView so the
     /// user knows what to do (e.g. "drag to Applications first").
@@ -47,7 +56,19 @@ enum LaunchdInstaller {
     /// re-bootstraps when the on-disk plist differs: the user moved the .app,
     /// or installed another version over it. Without the second case the old
     /// daemon process, and its flaws, would keep running until logout.
-    static func ensureInstalled() async {
+    ///
+    /// Does nothing while hosting tests: the build under test embeds a daemon
+    /// too, so installing it would replace the developer's working service with
+    /// one inside a build folder.
+    static func ensureInstalled(
+        hostingTests: Bool = isHostingTests,
+        plistURL: URL = plistDestination(),
+        launchctl: Launchctl = runLaunchctl
+    ) async {
+        if hostingTests {
+            logger.info("LaunchdInstaller: hosting tests — skipping install.")
+            return
+        }
         if runningFromTransientMount {
             logger.notice("LaunchdInstaller: bundle is on /Volumes/* — skipping install (drag to /Applications first).")
             return
@@ -56,8 +77,8 @@ enum LaunchdInstaller {
             logger.info("LaunchdInstaller: no bundled daemon — skipping (dev build).")
             return
         }
-        let plistURL = plistDestination()
         let expectedXML = renderPlist(daemonPath: daemonURL.path)
+        let domain = "gui/\(getuid())"
 
         let alreadyCorrect: Bool
         if let current = try? String(contentsOf: plistURL, encoding: .utf8),
@@ -72,7 +93,7 @@ enum LaunchdInstaller {
             // agent is actually loaded (launchctl print returns 0). Cold
             // start after reboot can leave the plist intact but the agent
             // unloaded if RunAtLoad failed.
-            if await isAgentLoaded() {
+            if await launchctl(["print", "\(domain)/\(Self.label)"]) {
                 logger.info("LaunchdInstaller: agent already loaded for current bundle.")
                 return
             }
@@ -92,14 +113,13 @@ enum LaunchdInstaller {
 
         // Bootout any previous incarnation, then bootstrap fresh. `bootout`
         // returns non-zero when no agent is loaded — ignored.
-        let domain = "gui/\(getuid())"
-        _ = await runLaunchctl(["bootout", "\(domain)/\(Self.label)"])
+        _ = await launchctl(["bootout", "\(domain)/\(Self.label)"])
         // `bootout` returns before launchd has finished removing the job, and
         // `bootstrap` fails with an I/O error until it has.
-        var started = await runLaunchctl(["bootstrap", domain, plistURL.path])
+        var started = await launchctl(["bootstrap", domain, plistURL.path])
         for _ in 0..<20 where !started {
             try? await Task.sleep(for: .milliseconds(250))
-            started = await runLaunchctl(["bootstrap", domain, plistURL.path])
+            started = await launchctl(["bootstrap", domain, plistURL.path])
         }
         if started {
             logger.info("LaunchdInstaller: bootstrapped \(Self.label).")
@@ -133,7 +153,7 @@ enum LaunchdInstaller {
         return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
     }
 
-    private static func plistDestination() -> URL {
+    nonisolated private static func plistDestination() -> URL {
         FileManager.default
             .homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents/\(Self.label).plist")
@@ -198,11 +218,6 @@ enum LaunchdInstaller {
         </dict>
         </plist>
         """
-    }
-
-    private static func isAgentLoaded() async -> Bool {
-        let domain = "gui/\(getuid())"
-        return await runLaunchctl(["print", "\(domain)/\(Self.label)"])
     }
 
     private static func runLaunchctl(_ args: [String]) async -> Bool {
