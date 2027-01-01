@@ -10,6 +10,10 @@
 # `claude mcp add manager`) to the v1.2 names. As of v1.3 the MANAGER_*
 # env-var fallback is gone — `DISPATCH_*` only.
 #
+# Building the app needs an Apple Silicon Mac and full Xcode; it downloads the
+# Node.js the app bundles. With --skip-app the Xcode command-line tools are
+# enough, on Apple Silicon or Intel.
+#
 # Usage:
 #   bash bin/install.sh           # interactive (confirms each step)
 #   bash bin/install.sh --yes     # skip confirmations
@@ -41,7 +45,7 @@ for arg in "$@"; do
       echo "error: --app-dest requires =PATH form, e.g. --app-dest=/tmp/Dispatch.app" >&2
       exit 2 ;;
     -h|--help)
-      sed -n '2,22p' "$0"
+      sed -n '2,26p' "$0"
       exit 0 ;;
     *)
       echo "unknown arg: $arg (use --help)" >&2
@@ -129,6 +133,55 @@ migrate_state_dir() {
 
 # ---------------- preflight -------------------------------------------------
 
+# What only the app build needs: an Apple Silicon shell (fetch-node.sh and
+# embed-daemon.sh are arm64 only) and a full Xcode that agrees to run.
+check_app_build_prereqs() {
+  if [ "$(uname -m 2>/dev/null)" != "arm64" ]; then
+    # A Rosetta shell on Apple Silicon also reports x86_64.
+    if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ]; then
+      warn "this shell runs under Rosetta. Run the installer natively with: arch -arm64 /bin/sh '$REPO/bin/install.sh'"
+    else
+      warn "the Mac app builds on Apple Silicon only. On an Intel Mac, install the rest with: bash '$REPO/bin/install.sh' --skip-app"
+    fi
+    return 1
+  fi
+
+  if xcode_out=$(xcodebuild -version 2>&1); then
+    if ! xcodebuild -license check >/dev/null 2>&1; then
+      warn "the Xcode license is not accepted. Accept it with: sudo xcodebuild -license accept"
+      return 1
+    fi
+    ok "$(printf '%s' "$xcode_out" | head -n 1)"
+    return 0
+  fi
+
+  dev_dir=$(xcode-select -p 2>/dev/null)
+  if [ -x "$dev_dir/usr/bin/xcodebuild" ] && [ "${dev_dir%/CommandLineTools}" = "$dev_dir" ]; then
+    # Full Xcode is selected but will not run; its own message says why.
+    printf '%s\n' "$xcode_out" >&2
+    warn "Xcode at $dev_dir cannot run yet (its message is above). Usual fix: sudo xcodebuild -license accept && sudo xcodebuild -runFirstLaunch"
+    return 1
+  fi
+
+  found=""
+  for app in /Applications/Xcode*.app; do
+    if [ -x "$app/Contents/Developer/usr/bin/xcodebuild" ]; then
+      found="$app"
+      break
+    fi
+  done
+  if [ -n "${DEVELOPER_DIR:-}" ]; then
+    # The variable overrides xcode-select, so selecting Xcode would not help.
+    warn "building the Mac app needs full Xcode, and DEVELOPER_DIR points at $DEVELOPER_DIR. Clear it with: unset DEVELOPER_DIR"
+  elif [ -n "$found" ]; then
+    warn "building the Mac app needs full Xcode, and the command-line tools are selected. Select it with: sudo xcode-select -s '$found/Contents/Developer'"
+  else
+    warn "building the Mac app needs full Xcode. Install Xcode from the App Store, then run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer"
+  fi
+  info "or leave the app out with: bash '$REPO/bin/install.sh' --skip-app"
+  return 1
+}
+
 # Detailed prereq check. Returns 0 if everything required is present, non-zero
 # if anything blocking is missing. Prints a one-line install hint per missing
 # tool. claude CLI is informational (we fall back to direct settings.json merge).
@@ -163,11 +216,15 @@ check_prereqs() {
     pre_fail=1
   fi
 
-  if xcode-select -p >/dev/null 2>&1; then
-    ok "xcode CLT at $(xcode-select -p)"
+  if [ "$SKIP_APP" = "1" ]; then
+    if xcode-select -p >/dev/null 2>&1; then
+      ok "xcode CLT at $(xcode-select -p)"
+    else
+      warn "xcode command line tools missing. Install with: xcode-select --install"
+      pre_fail=1
+    fi
   else
-    warn "xcode command line tools missing. Install with: xcode-select --install"
-    pre_fail=1
+    check_app_build_prereqs || pre_fail=1
   fi
 
   if command -v jq >/dev/null 2>&1; then
@@ -207,7 +264,7 @@ if ! check_prereqs; then
   if [ "$CHECK_ONLY" = "1" ]; then
     die "prereq check failed — install the missing tools above and re-run"
   fi
-  die "missing prerequisites — install the tools listed above (with the hinted commands) and re-run. Use --check-only to re-check without installing."
+  die "preflight failed — fix what is listed above (with the hinted commands) and re-run. Use --check-only to re-check without installing."
 fi
 if [ "$CHECK_ONLY" = "1" ]; then
   ok "all prerequisites satisfied"
@@ -252,10 +309,9 @@ else
   step "Build macOS app"
   if [ ! -d "$REPO/client-macos" ]; then
     warn "client-macos/ not found; skipping app build"
-  elif ! command -v xcodebuild >/dev/null 2>&1; then
-    warn "xcodebuild not found; skipping app build (install Xcode command-line tools)"
   else
-    if confirm "Build client-macos via xcodebuild and copy to $APP_DEST?"; then
+    if confirm "Download the app's Node.js, build client-macos via xcodebuild and copy to $APP_DEST?"; then
+      bash "$REPO/bin/build-native-deps.sh" || die "could not prepare the app's Node.js and native modules"
       # Track 2 owns the Xcode rename; it produces a Dispatch.app from
       # Dispatch.xcodeproj. Until that lands, fall back to the legacy Manager
       # project name so the install path keeps working on user machines.
